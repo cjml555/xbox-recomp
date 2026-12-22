@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <thread>
 #include <atomic>
@@ -125,6 +126,110 @@ static std::atomic<bool> g_surface_ready{false};
 static std::string g_assets_dir;
 static std::string g_files_dir;
 static std::string g_cache_dir;
+std::string g_mods_archive_path;
+
+// Touch/keyboard events arrive on the Android UI thread (JNI), but SDL is
+// initialized, owns the window and is polled on the game thread. Do not use
+// SDL_PushEvent for those: they can be delivered to the wrong SDL thread and
+// the menu/runtime never sees them. Forward them through a queue that the
+// game thread drains after its own SDL_PollEvent loop.
+struct RawInputEvent {
+    enum Kind { TOUCH, KEY } kind = TOUCH;
+    int action = 0;   // Android: ACTION_DOWN / MOVE / UP
+    int keyCode = 0;  // Android keycode for KEY events
+    int pointerId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+static std::mutex g_input_mutex;
+static std::condition_variable g_input_cv;
+static std::deque<RawInputEvent> g_input_queue;
+static std::unique_ptr<rex::ui::WindowSDL> g_window;
+
+static void PushInputEvent(const RawInputEvent& e) {
+    {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        g_input_queue.push_back(e);
+    }
+    g_input_cv.notify_one();
+}
+
+// Map Android keycodes to SDL; shared by nativeOnKeyEvent and the input queue.
+static bool MapAndroidKey(int androidKey, SDL_Keycode& key, SDL_Scancode& scancode) {
+    key = SDLK_UNKNOWN;
+    scancode = SDL_SCANCODE_UNKNOWN;
+    switch (androidKey) {
+        case 19: key = SDLK_UP;        scancode = SDL_SCANCODE_UP;        break;
+        case 20: key = SDLK_DOWN;      scancode = SDL_SCANCODE_DOWN;      break;
+        case 21: key = SDLK_LEFT;      scancode = SDL_SCANCODE_LEFT;      break;
+        case 22: key = SDLK_RIGHT;     scancode = SDL_SCANCODE_RIGHT;     break;
+        case 61:
+        case 66: key = SDLK_RETURN;    scancode = SDL_SCANCODE_RETURN;    break;
+        case 67: key = SDLK_ESCAPE;    scancode = SDL_SCANCODE_ESCAPE;    break;
+        case 219: key = SDLK_LSHIFT;   scancode = SDL_SCANCODE_LSHIFT;    break;
+        case 220: key = SDLK_RSHIFT;   scancode = SDL_SCANCODE_RSHIFT;    break;
+        default: return false;
+    }
+    return true;
+}
+
+// Drain queued UI-thread input and deliver it to the window/menu on the game
+// thread, where SDL and ImGui state belong.
+static void DrainInputQueue() {
+    std::deque<RawInputEvent> batch;
+    {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        batch.swap(g_input_queue);
+    }
+    for (const auto& e : batch) {
+        if (e.kind == RawInputEvent::TOUCH) {
+            ImVec2 mapped = mcla::GetMenus().MapTouchEventCoords(e.x, e.y);
+            SDL_Event motion;
+            std::memset(&motion, 0, sizeof(motion));
+            motion.type = SDL_EVENT_MOUSE_MOTION;
+            motion.motion.timestamp = (Uint64)SDL_GetTicks() * 1000000ULL;
+            motion.motion.windowID = 0;
+            motion.motion.which = (SDL_MouseID)e.pointerId;
+            motion.motion.state = (e.action == 0) ? SDL_BUTTON_LEFT : 0;
+            motion.motion.x = mapped.x;
+            motion.motion.y = mapped.y;
+            motion.motion.xrel = 0;
+            motion.motion.yrel = 0;
+            if (g_window) g_window->HandleMouseEvent(motion);
+            mcla::GetMenus().HandleEvent(&motion);
+
+            if (e.action != 2) {  // not a move
+                SDL_Event btn;
+                std::memset(&btn, 0, sizeof(btn));
+                btn.type = (e.action == 0) ? SDL_EVENT_MOUSE_BUTTON_DOWN
+                                          : SDL_EVENT_MOUSE_BUTTON_UP;
+                btn.button.timestamp = (Uint64)SDL_GetTicks() * 1000000ULL;
+                btn.button.windowID = 0;
+                btn.button.which = (SDL_MouseID)e.pointerId;
+                btn.button.button = SDL_BUTTON_LEFT;
+                btn.button.down = (e.action == 0);
+                btn.button.clicks = 1;
+                btn.button.padding = 0;
+                btn.button.x = mapped.x;
+                btn.button.y = mapped.y;
+                if (g_window) g_window->HandleMouseEvent(btn);
+                mcla::GetMenus().HandleEvent(&btn);
+            }
+        } else {
+            SDL_Keycode key;
+            SDL_Scancode scancode;
+            if (!MapAndroidKey(e.keyCode, key, scancode)) continue;
+            SDL_Event event;
+            std::memset(&event, 0, sizeof(event));
+            event.type = (e.action == 0) ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            event.key.key = key;
+            event.key.scancode = scancode;
+            if (g_window) g_window->HandleKeyEvent(event);
+            mcla::GetMenus().HandleEvent(&event);
+        }
+    }
+}
 
 // Asset manager for loading menu textures from APK assets.
 static AAssetManager* g_asset_manager = nullptr;
@@ -137,7 +242,6 @@ static std::unique_ptr<rex::ui::SDLWindowedAppContext> g_app_context;
 static rex::ui::Presenter* g_presenter = nullptr;
 static std::unique_ptr<rex::ui::ImGuiDrawer> g_imgui_drawer;
 static rex::ui::GraphicsProvider* g_provider = nullptr;
-static std::unique_ptr<rex::ui::WindowSDL> g_window;
 static std::unique_ptr<rex::ui::ImmediateDrawer> g_immediate_drawer;
 
 std::string FindXexFile() {
@@ -268,6 +372,9 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         xex_dir = std::filesystem::path(g_files_dir) / "assets";
     }
     LOGI("Game data root: %s", xex_dir.string().c_str());
+    g_mods_archive_path = (xex_dir / "xarchive_mods.rpf").string();
+    LOGI("Mods archive: %s (exists=%d)", g_mods_archive_path.c_str(),
+         std::filesystem::exists(g_mods_archive_path) ? 1 : 0);
 
     // Load GPU plugin (Vulkan)
     rex::RuntimeConfig config;
@@ -510,6 +617,9 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
             }
         }
 
+        // Deliver touch/keyboard events queued by the Android UI thread.
+        DrainInputQueue();
+
         if (mcla::GetMenus().GameStartRequested()) {
             mcla::GetMenus().ConsumeGameStartRequest();
             bool launched = LaunchGame();
@@ -701,76 +811,22 @@ Java_com_mcla_recomp_MainActivity_nativeOnTouchEvent(JNIEnv* env, jobject obj,
         }
     }
 
-    // Map surface-pixel coords into the Vulkan render-target's local space
-    // so that ImGui hit-testing aligns with what the immediate drawer presents.
-    ImVec2 mapped = mcla::GetMenus().MapTouchEventCoords(x, y);
-    float mx = mapped.x;
-    float my = mapped.y;
-
-    // Send MOUSE_MOTION first so ImGui cursor is at the right position before
-    // processing the button down/up events.
-    SDL_Event motion;
-    std::memset(&motion, 0, sizeof(motion));
-    motion.type       = SDL_EVENT_MOUSE_MOTION;
-    motion.motion.timestamp = (Uint64)SDL_GetTicks() * 1000000ULL;
-    motion.motion.windowID  = 0;
-    motion.motion.which     = (SDL_MouseID)pointerId;
-    motion.motion.state     = is_down ? SDL_BUTTON_LEFT : 0;
-    motion.motion.x         = mx;
-    motion.motion.y         = my;
-    motion.motion.xrel      = 0;
-    motion.motion.yrel      = 0;
-    SDL_PushEvent(&motion);
-
-    // Then the button event.
-    SDL_Event btn;
-    std::memset(&btn, 0, sizeof(btn));
-    btn.type          = is_down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-    btn.button.timestamp = (Uint64)SDL_GetTicks() * 1000000ULL;
-    btn.button.windowID  = 0;
-    btn.button.which     = (SDL_MouseID)pointerId;
-    btn.button.button    = (Uint8)SDL_BUTTON_LEFT;
-    btn.button.down      = (bool)is_down;
-    btn.button.clicks    = 1;
-    btn.button.padding   = 0;
-    btn.button.x         = mx;
-    btn.button.y         = my;
-    SDL_PushEvent(&btn);
+    // The actual SDL events are synthesized and delivered on the game thread by
+    // DrainInputQueue(); SDL_PushEvent from the UI thread is not seen there.
+    PushInputEvent({RawInputEvent::TOUCH,
+                    is_down ? 0 : (is_up ? 1 : 2),
+                    0, (int)pointerId, x, y});
 }
 
 JNIEXPORT void JNICALL
 Java_com_mcla_recomp_MainActivity_nativeOnKeyEvent(JNIEnv* env, jobject obj,
                                                       jint keyCode, jint action) {
-    SDL_Keycode sdl_key = SDLK_UNKNOWN;
-    switch (keyCode) {
-        case 19: sdl_key = SDLK_UP;        break;
-        case 20: sdl_key = SDLK_DOWN;      break;
-        case 21: sdl_key = SDLK_LEFT;      break;
-        case 22: sdl_key = SDLK_RIGHT;     break;
-        case 61: sdl_key = SDLK_RETURN;    break;
-        case 66: sdl_key = SDLK_RETURN;    break;
-        case 67: sdl_key = SDLK_ESCAPE;    break;
-        case 219: sdl_key = SDLK_LSHIFT;   break;
-        case 220: sdl_key = SDLK_RSHIFT;   break;
-        default:
-            // Unmapped key — ignore silently to avoid per-key log spam.
-            return;
-    }
-    SDL_Event event;
-    event.type = (action == 0) ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-    event.key.key = sdl_key;
-    switch (sdl_key) {
-        case SDLK_UP:        event.key.scancode = SDL_SCANCODE_UP; break;
-        case SDLK_DOWN:      event.key.scancode = SDL_SCANCODE_DOWN; break;
-        case SDLK_LEFT:      event.key.scancode = SDL_SCANCODE_LEFT; break;
-        case SDLK_RIGHT:     event.key.scancode = SDL_SCANCODE_RIGHT; break;
-        case SDLK_RETURN:    event.key.scancode = SDL_SCANCODE_RETURN; break;
-        case SDLK_ESCAPE:    event.key.scancode = SDL_SCANCODE_ESCAPE; break;
-        case SDLK_LSHIFT:    event.key.scancode = SDL_SCANCODE_LSHIFT; break;
-        case SDLK_RSHIFT:    event.key.scancode = SDL_SCANCODE_RSHIFT; break;
-        default:             event.key.scancode = SDL_SCANCODE_UNKNOWN; break;
-    }
-    SDL_PushEvent(&event);
+    SDL_Keycode sdl_key;
+    SDL_Scancode scancode;
+    if (!MapAndroidKey(keyCode, sdl_key, scancode)) return;
+
+    // Queue it for the game thread; SDL_PushEvent here goes to the wrong thread.
+    PushInputEvent({RawInputEvent::KEY, action, keyCode, 0, 0.0f, 0.0f});
 }
 
 JNIEXPORT void JNICALL

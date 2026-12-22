@@ -13,6 +13,7 @@
 #include <rex/chrono/clock.h>
 #include <rex/system/thread_state.h>
 #include <atomic>
+#include <filesystem>
 #include <mutex>
 #include <chrono>
 #include <utility>
@@ -1947,6 +1948,7 @@ void Patch_AmbientCascadeDraw(rex::ppc::Register& r3, rex::ppc::Register& r4, re
 void Patch_ArchiveList(rex::ppc::Register& r1) {
     // Same technique as LARecomp's AppendModArchiveTo: append in place to the
     // bounded guest stack buffer, with a NUL terminator.
+    extern std::string g_mods_archive_path;
     char list[520] = {0};
     const uint32_t addr = static_cast<uint32_t>(r1.u64) + 0xD0;
     if (!mcla::GetMembase()) return;
@@ -1956,11 +1958,18 @@ void Patch_ArchiveList(rex::ppc::Register& r1) {
         list[i] = c;
     }
     static const char kMod[] = ";game:/xarchive_mods.rpf";
-    size_t len = 0;
-    while (len < 512 && list[len]) ++len;
-    if (len + sizeof(kMod) > 512) return;
-    for (size_t i = 0; i < sizeof(kMod); ++i) {
-        mcla::WriteGuestU8(addr + len + i, static_cast<uint8_t>(kMod[i]));
+    // The base XEX already carries its full archive list (audlo/cache on this
+    // install). Only append the mods archive when it is actually present; a
+    // missing mods file made the guest open it, fail with
+    // STATUS_OBJECT_NAME_NOT_FOUND, and fall into the dirty-disc UI.
+    if (!g_mods_archive_path.empty() && std::filesystem::exists(g_mods_archive_path)) {
+        size_t len = 0;
+        while (len < 512 && list[len]) ++len;
+        if (len + sizeof(kMod) <= 512) {
+            for (size_t i = 0; i < sizeof(kMod); ++i) {
+                mcla::WriteGuestU8(addr + len + i, static_cast<uint8_t>(kMod[i]));
+            }
+        }
     }
     SDL_Log("[MCLA_AudioTrace] archive_list=\"%s\"", list);
 }
