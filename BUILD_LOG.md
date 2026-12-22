@@ -129,13 +129,46 @@ $ROOT/rexglue-build-host/rexcodegen \
 
 ---
 
+### Build #004 — Codegen M2 con XEX real (MCLA)
+**Fecha:** 21 de diciembre de 2026  
+**Hito:** M2  
+**Estado:** ✅ EXITOSO
+
+**XEX usado:** `/home/jhon/.hermes/cache/scratch/mcla-extract/default.xex` (copia en `m2-codegen/assets/default.xex`)
+- Tamaño: 9,252,864 bytes
+- SHA-256: `c386f4001fa569e6ad4b982f441f67412f00b3f47c166134555cd4b59854a432`
+- Xbox 360: TT-2040, media 5940C9DB, todas las regiones
+- Title ID: `545407F8` (Midnight Club: Los Angeles)
+
+**Comando ejecutado:**
+```bash
+cd /home/jhon/Proyectos/xbox-recomp/m2-codegen
+../rexglue-build-host/rexcodegen \
+  --manifest mcla_manifest.toml \
+  --config larecomp_config.toml \
+  --output generated/ \
+  assets/default.xex
+```
+
+**Resultados:**
+- 251 archivos generados y 29,797 funciones declaradas.
+- Conteo de referencia: 29,797 asignaciones en `codegen.partition.json`; `larecomp_funcs.h` es un encabezado agregado, así que sus declaraciones no se suman a las de los módulos.
+- 0 coincidencias de `TODO`/`FIXME`/`stub` en el output.
+- `rexcodegen` y `rexglue` compilan.
+- Segunda pasada con `--ignore-stamp`: 247 sin cambios, 0 escritos, 0 borrados; el output está actualizado.
+- Parches de ReXGlue aplicados: MCLA, minmax-blend-factor, linux-wait-sleep, vulkan-paint-pipeline-format y procmap-query.
+- `rexglue-v0.10.0-android-ui` no aplicado: es específico de Android y choca con MCLA en el host; no es necesario para codegen.
+
+---
+
 ## Resumen de Builds
 
 | Build | Fecha | Objetivo | Estado | Duración est. |
 |-------|-------|----------|--------|---------------|
 | #001 | 2026-11-18 | ReXGlue SDK Android | ✅ Éxito | ~3-5 min |
 | #002 | 2026-11-19 | ReXGlue SDK Host | ⚠️ Parcial | ~2 min (falla en link) |
-| #003 | 2026-11-19 | Codegen M2 | ❌ Bloqueado | — |
+| #003 | 2026-11-19 | Codegen M2 (sin XEX) | ❌ Bloqueado | — |
+| #004 | 2026-12-21 | Codegen M2 con MCLA | ✅ Éxito | ~1 min |
 
 ---
 
@@ -183,11 +216,11 @@ rexglue-build-host/rexcodegen                   # Binario parcial (link fallido)
 
 ## Próximos Builds Planeados
 
-1. **Build #002b** — Reintentar build host tras resolver libtinfo
-2. **Build #004** — Ejecutar codegen cuando se tenga XEX
-3. **Build #005** — Construir APK debug con código generado
-4. **Build #006** — Construir APK release para test en dispositivo
+1. **Build #002b** — Reintentar build host tras resolver libtinfo — ✅ herramientas host compilan (`rexcodegen`, `rexglue`); SDK host completo sigue pendiente
+2. **Build #004** — Ejecutar codegen con XEX — ✅ hecho (251 archivos / 29.797 funciones)
+3. **Build #005** — Construir APK debug con código generado — pendiente (falta NDK r26/Gradle en este entorno)
+4. **Build #006** — Construir APK release para test en dispositivo — pendiente
 
 ---
 
-*Última actualización: 19 de noviembre de 2026*
+*Última actualización: 21 de diciembre de 2026*

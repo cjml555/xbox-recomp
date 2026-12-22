@@ -37,6 +37,7 @@
 #include <rex/ui/window.h>
 #include <rex/ui/window_sdl.h>
 #include <rex/ui/graphics_provider.h>
+#include <rex/ui/imgui_drawer.h>
 
 #include <dlfcn.h>
 
@@ -134,6 +135,7 @@ static std::string g_native_library_dir;
 // Presentation wiring (filled after surface ready + runtime setup).
 static std::unique_ptr<rex::ui::SDLWindowedAppContext> g_app_context;
 static rex::ui::Presenter* g_presenter = nullptr;
+static std::unique_ptr<rex::ui::ImGuiDrawer> g_imgui_drawer;
 static rex::ui::GraphicsProvider* g_provider = nullptr;
 static std::unique_ptr<rex::ui::WindowSDL> g_window;
 static std::unique_ptr<rex::ui::ImmediateDrawer> g_immediate_drawer;
@@ -449,6 +451,20 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         LOGI("MenuSystem added as UIDrawer z=0");
     }
 
+    if (g_presenter) {
+        // Kernel UI dialogs (dirty disc, error boxes, ...) are rendered by the
+        // runtime's ImGuiDrawer. Without one, xam_ui logs the failure and exit(1)s.
+        g_imgui_drawer = std::make_unique<rex::ui::ImGuiDrawer>(g_window.get(), 64);
+        // The window reports 0x0 right after Open and never gets a resize
+        // event, which would leave ImGui with a zero viewport and draw kernel
+        // dialogs off-screen; use the known app-surface size instead.
+        g_imgui_drawer->SetViewportSizeOverride(surf_w, surf_h);
+        g_imgui_drawer->SetPresenterAndImmediateDrawer(g_presenter, g_immediate_drawer.get());
+        g_presenter->AddUIDrawerFromUIThread(g_imgui_drawer.get(), /*z_order=*/64);
+        g_runtime->set_imgui_drawer(g_imgui_drawer.get());
+        LOGI("ImGuiDrawer installed on runtime (z=64) for kernel UI dialogs");
+    }
+
     g_last_fps_time = std::chrono::high_resolution_clock::now();
     g_frame_count = 0;
 
@@ -559,6 +575,13 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
     LOGI("Game thread exiting");
     mcla::GetMenus().Shutdown();
 
+    if (g_runtime) {
+        g_runtime->set_imgui_drawer(nullptr);
+    }
+    if (g_imgui_drawer) {
+        g_imgui_drawer->SetPresenterAndImmediateDrawer(nullptr, nullptr);
+        g_imgui_drawer.reset();
+    }
     if (g_runtime) {
         g_runtime->Shutdown();
         delete g_runtime;
