@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(mcla_android LANGUAGES C CXX)
 
 # C++2b (C++23) standard (required by ReXGlue SDK)
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 
@@ -11,21 +11,47 @@ set(ANDROID_PLATFORM 24)
 set(ANDROID_ABI arm64-v8a)
 set(ANDROID_STL c++_shared)
 
-# NDK sysroot (set by toolchain, fallback for local builds)
-if(DEFINED ENV{ANDROID_SDK_ROOT})
-    set(_ndk_base "$ENV{ANDROID_SDK_ROOT}/ndk/26.1.10909125")
-elseif(DEFINED ENV{ANDROID_HOME})
-    set(_ndk_base "$ENV{ANDROID_HOME}/ndk/26.1.10909125")
-else()
-    set(_ndk_base "/home/jhona/tools/android-sdk/ndk/26.1.10909125")
+# Locate the NDK without hardcoding a developer machine. Accept either the
+# NDK root or an SDK root containing ndk/26.1.10909125.
+set(_ndk_candidates)
+foreach(_ndk_var ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK
+                 ANDROID_SDK_ROOT ANDROID_HOME)
+    if(DEFINED ENV{$_ndk_var} AND NOT "$ENV{$_ndk_var}" STREQUAL "")
+        set(_ndk_candidate "$ENV{$_ndk_var}")
+        if(EXISTS "${_ndk_candidate}/toolchains/llvm/prebuilt/linux-x86_64/sysroot")
+            list(APPEND _ndk_candidates "${_ndk_candidate}")
+        elseif(EXISTS "${_ndk_candidate}/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot")
+            list(APPEND _ndk_candidates "${_ndk_candidate}/ndk/26.1.10909125")
+        endif()
+    endif()
+endforeach()
+if(DEFINED ANDROID_NDK AND EXISTS "${ANDROID_NDK}/toolchains/llvm/prebuilt/linux-x86_64/sysroot")
+    list(APPEND _ndk_candidates "${ANDROID_NDK}")
 endif()
-set(ANDROID_NDK_SYSROOT "${_ndk_base}/toolchains/llvm/prebuilt/linux-x86_64/sysroot" CACHE PATH "Android NDK sysroot")
+if(DEFINED CMAKE_ANDROID_NDK AND EXISTS "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/linux-x86_64/sysroot")
+    list(APPEND _ndk_candidates "${CMAKE_ANDROID_NDK}")
+endif()
+if(NOT _ndk_candidates)
+    message(FATAL_ERROR
+        "No Android NDK found. Define ANDROID_NDK_HOME (or ANDROID_SDK_ROOT) "
+        "pointing to NDK r26.1.10909125, or pass -DANDROID_NDK=/path/to/ndk.")
+endif()
+list(REMOVE_DUPLICATES _ndk_candidates)
+list(GET _ndk_candidates 0 _ndk_base)
+set(ANDROID_NDK_SYSROOT "${_ndk_base}/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+    CACHE PATH "Android NDK sysroot")
 link_directories("${_ndk_base}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/24")
+
+# Repository root (m3-android/app/jni -> repo root)
+set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 
 # =============================================================================
 # ReXGlue SDK Setup
 # =============================================================================
-set(REXSDK_DIR "/home/jhona/xbox360-recomp/rexglue-sdk" CACHE PATH "Path to ReXGlue SDK")
+set(REXSDK_DIR "" CACHE PATH "Path to ReXGlue SDK")
+if(NOT REXSDK_DIR)
+    set(REXSDK_DIR "${REPO_ROOT}/rexglue-sdk" CACHE PATH "Path to ReXGlue SDK" FORCE)
+endif()
 
 # Include SDK headers
 include_directories(${REXSDK_DIR}/include)
@@ -44,7 +70,7 @@ include_directories(${REXSDK_DIR}/thirdparty/vulkan-headers/include)
 # =============================================================================
 # Generated Code Setup
 # =============================================================================
-set(GENERATED_DIR "/home/jhona/xbox360-recomp/m2-codegen/generated")
+set(GENERATED_DIR "${REPO_ROOT}/m2-codegen/generated" CACHE PATH "Directory with generated MCLA code")
 
 # Define generated sources
 set(GENERATED_SOURCES
@@ -130,16 +156,32 @@ target_include_directories(mcla_main PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-# Set C++ standard
-target_compile_features(mcla_main PRIVATE cxx_std_23)
-
 # Add imgui sources to the main target
 target_sources(mcla_main PRIVATE ${IMGUI_SOURCES})
 
 # =============================================================================
 # Runtime Libraries (from prebuilt SDK output)
 # =============================================================================
-set(RUNTIME_LIB_DIR "/home/jhona/xbox360-recomp/rexglue-sdk/out/android-arm64")
+set(RUNTIME_LIB_DIR "${REXSDK_DIR}/out/android-arm64" CACHE PATH "Directory with prebuilt ReXGlue runtime libraries")
+
+# Fail early with actionable errors instead of producing a broken APK.
+set(_mcla_missing_inputs)
+foreach(_mcla_path
+    "${REXSDK_DIR}/out/android-arm64/libSDL3.a"
+    "${GENERATED_DIR}/larecomp_init.cpp"
+    "${GENERATED_DIR}/larecomp_register.cpp"
+    "${XEX_SOURCE}")
+    if(NOT EXISTS "${_mcla_path}")
+        list(APPEND _mcla_missing_inputs "${_mcla_path}")
+    endif()
+endforeach()
+if(_mcla_missing_inputs)
+    message(FATAL_ERROR
+        "MCLA build inputs missing:\n  ${_mcla_missing_inputs}\n"
+        "Run the M2 code generator for the .cpp files, build the ReXGlue SDK "
+        "for Android, and place default.xex in m2-codegen/assets/. Override "
+        "with -DREXSDK_DIR=, -DGENERATED_DIR= or -DXEX_SOURCE= if needed.")
+endif()
 
 # Add prebuilt libraries as OBJECT libraries for proper linking
 add_library(librexruntime SHARED IMPORTED GLOBAL)
@@ -238,7 +280,7 @@ endif()
 # Assets
 # =============================================================================
 # Copy XEX file to assets directory
-set(XEX_SOURCE "/home/jhona/xbox360-recomp/m2-codegen/assets/default.xex")
+set(XEX_SOURCE "${REPO_ROOT}/m2-codegen/assets/default.xex" CACHE PATH "Path to the Xbox 360 XEX asset")
 set(XEX_DEST "${CMAKE_CURRENT_BINARY_DIR}/assets/default.xex")
 
 if(EXISTS "${XEX_SOURCE}")

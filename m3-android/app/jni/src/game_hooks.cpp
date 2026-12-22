@@ -1460,10 +1460,11 @@ void Hook_WheelSlip(rex::ppc::Register& r31) {
     LogStubOnce("Hook_WheelSlip");
 }
 
-// Exact mid-store hook injected into larecomp_recomp.101.cpp at 0x823EE02C
-// (`stw r10,4(r9)` inside rex_sub_823EDF00). Reports the real target address
-// and value before the store, plus the guest LR of the caller.
-extern "C" void MCLA_LogVoiceFlagStore(rex::ppc::Register& r9, rex::ppc::Register& r10) {
+// Must stay C++-linkage: the code generator emits a C++ declaration
+// (extern void MCLA_LogVoiceFlagStore(PPCRegister&, PPCRegister&);) and
+// calls it from larecomp_recomp.101.cpp. An extern "C" here would emit a
+// plain symbol and fail to link with that mangled reference.
+void MCLA_LogVoiceFlagStore(rex::ppc::Register& r9, rex::ppc::Register& r10) {
     static uint32_t n = 0;
     auto* thread = rex::runtime::ThreadState::Get();
     const uint32_t lr = thread ? static_cast<uint32_t>(thread->context()->lr) : 0;
