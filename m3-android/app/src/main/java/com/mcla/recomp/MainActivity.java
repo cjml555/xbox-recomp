@@ -159,6 +159,20 @@ public class MainActivity extends SDLActivity
 
     // ---- OnSurfaceLifecycleListener -----------------------------------------
 
+    /**
+     * SDL calls this with "resizable=true and no hint" for a normal window, which
+     * makes it request SCREEN_ORIENTATION_FULL_USER (follow the device/user
+     * rotation). The manifest is landscape-only for this game, so force landscape
+     * here; otherwise a portrait-locked device keeps the app portrait despite the
+     * manifest.
+     */
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        Log.i(TAG, "setOrientationBis: forcing landscape (w=" + w + " h=" + h
+                + " resizable=" + resizable + " hint=" + hint + ")");
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    }
+
     @Override
     public void onSurfaceCreated(int width, int height) {
         Log.i(TAG, "surfaceCreated: " + width + "x" + height);

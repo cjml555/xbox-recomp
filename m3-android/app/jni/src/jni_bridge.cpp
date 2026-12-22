@@ -43,6 +43,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -578,7 +579,8 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
     LOGI("Entering main game loop...");
     g_running = true;
 
-    while (g_running && !g_app_context->HasQuitFromUIThread()) {
+    while (g_running && !g_app_context->HasQuitFromUIThread() &&
+           !mcla::GetMenus().ShouldExit()) {
         if (g_paused) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
@@ -684,6 +686,13 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
 
     LOGI("Game thread exiting");
     mcla::GetMenus().Shutdown();
+
+    if (mcla::GetMenus().ShouldExit()) {
+        LOGI("Exit requested from menu; terminating process");
+        // Skip SDL/process cleanup: it can abort while the Vulkan context is
+        // still draining, and the menu is already tearing down the app.
+        std::_Exit(0);
+    }
 
     if (g_runtime) {
         g_runtime->set_imgui_drawer(nullptr);
