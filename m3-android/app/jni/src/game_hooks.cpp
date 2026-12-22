@@ -1480,20 +1480,58 @@ void MCLAAmbientDensityTuning(rex::ppc::Register& r3) {
     LogStubOnce("MCLAAmbientDensityTuning");
 }
 
+// Diagnostic: dump the bank manager/message and the bank slot so the actual
+// bank name/path behind BankError/BankOpened is visible. The slot is guest
+// memory; r4 in BankError is a host pointer to the formatted message.
+static void LogPtrDump(uint64_t addr, const char* tag, uint32_t len = 0x100) {
+    if (addr == 0) return;
+    SDL_Log("[MCLA_AudioTrace] %s base=0x%08llX len=0x%X", tag,
+            static_cast<unsigned long long>(addr), len);
+    const uint8_t* host = reinterpret_cast<const uint8_t*>(addr);
+    for (uint32_t off = 0; off < len; off += 16) {
+        char hex[80]; char asc[24];
+        size_t n = std::min<uint32_t>(16, len - off);
+        for (size_t i = 0; i < n; i++) {
+            uint8_t b = mcla::IsGuestPtr(static_cast<uint32_t>(addr + off))
+                            ? mcla::ReadGuestU8(static_cast<uint32_t>(addr + off + i))
+                            : host[off + i];
+            snprintf(hex + i * 3, 4, "%02X ", b);
+            asc[i] = (b >= 0x20 && b < 0x7F) ? static_cast<char>(b) : '.';
+        }
+        asc[n] = 0;
+        SDL_Log("[MCLA_AudioTrace] %04X  %-47s |%s|", off, hex, asc);
+    }
+}
+
+static void LogAudioRegs(const char* tag) {
+    auto* thread = rex::runtime::ThreadState::Get();
+    auto* ctx = thread ? thread->context() : nullptr;
+    if (!ctx) return;
+    SDL_Log("[MCLA_AudioTrace] %s r3=0x%08llX r4=0x%08llX r5=0x%08llX r6=0x%08llX r7=0x%08llX r8=0x%08llX",
+            tag,
+            static_cast<unsigned long long>(ctx->r3.u64),
+            static_cast<unsigned long long>(ctx->r4.u64),
+            static_cast<unsigned long long>(ctx->r5.u64),
+            static_cast<unsigned long long>(ctx->r6.u64),
+            static_cast<unsigned long long>(ctx->r7.u64),
+            static_cast<unsigned long long>(ctx->r8.u64));
+}
+
 void MCLA_Audio_BankError(rex::ppc::Register& r4, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 5 || n % 50 == 0)
-        SDL_Log("[MCLA_AudioTrace] BankError #%u r4=0x%08llX slot=0x%08llX", n,
-                static_cast<unsigned long long>(r4.u64),
-                static_cast<unsigned long long>(r31.u64));
+    if (++n <= 5 || n % 50 == 0) {
+        LogAudioRegs("BankError");
+        LogPtrDump(r4.u64, "BankError r4");
+        LogPtrDump(r31.u64, "BankError slot");
+    }
 }
 
 void MCLA_Audio_BankOpened(rex::ppc::Register& r3, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 5 || n % 50 == 0)
-        SDL_Log("[MCLA_AudioTrace] BankOpened #%u r3=0x%08llX slot=0x%08llX", n,
-                static_cast<unsigned long long>(r3.u64),
-                static_cast<unsigned long long>(r31.u64));
+    if (++n <= 5 || n % 50 == 0) {
+        LogAudioRegs("BankOpened");
+        LogPtrDump(r31.u64, "BankOpened slot");
+    }
 }
 
 void MCLABikeGyroPositionFilter(rex::ppc::Register& f13) {

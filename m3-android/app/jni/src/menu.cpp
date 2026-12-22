@@ -201,6 +201,12 @@ void MenuSystem::Draw(rex::ui::UIDrawContext& ui_draw_context) {
         }
     }
 
+    // The virtual pad is only interactive while the game is running. When the
+    // game is in the menu the pad is not drawn, but leaving it "visible"
+    // makes HitTest() swallow touches that land on the pad's zones (e.g. the
+    // right-hand menu buttons). Keep the hit-testing and drawing in sync.
+    GetGamepadManager().SetVirtualGamepadVisible(m_game_running.load());
+
     // Start ImGui frame
     ImGui::NewFrame();
 
@@ -497,6 +503,57 @@ void MenuSystem::LoadTextures(AAssetManager* assetManager) {
     LOGI("Menu textures loaded: %zu textures", m_textures.size());
 }
 
+// ── Helpers ───────────────────────────────────────────────────────────
+static void RequestExit() {
+    LOGI("SALIR clicked");
+    GetMenus().SetShouldExit(true);
+}
+
+// Back + exit bar drawn inside the ImGui window so it is always reachable.
+static void RenderWindowButtons() {
+    ImGui::Spacing();
+    if (ImGui::Button("< Atrás")) {
+        GetMenus().NavigateBack();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("SALIR")) {
+        RequestExit();
+    }
+    ImGui::Separator();
+}
+
+// Same bar, but with large fixed hit areas for touch devices.
+static void RenderWindowButtonsTouch() {
+    ImGui::Spacing();
+    if (ImGui::Button("< Atrás", ImVec2(300.0f, 100.0f))) {
+        GetMenus().NavigateBack();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("SALIR", ImVec2(300.0f, 100.0f))) {
+        RequestExit();
+    }
+    ImGui::Separator();
+}
+
+// Open a full-size, high-contrast window for touch. The default ImGui window
+// is only ~300px wide, which is too small for finger taps on a 2400x1080 phone.
+static bool BeginLargeWindow(const char* name) {
+    ImGui::SetNextWindowPos(ImVec2(24.0f, 48.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(1500.0f, 1010.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.97f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 24.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(16.0f, 16.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(18.0f, 14.0f));
+    const bool open = ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse);
+    if (open) ImGui::SetWindowFontScale(1.6f);
+    return open;
+}
+
+static void EndLargeWindow() {
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+
 // ============================================
 // Menu Rendering Functions
 // ============================================
@@ -573,7 +630,7 @@ void MenuSystem::RenderMainMenu() {
         {"DESARROLLO",     [&]{ SwitchToState(MenuState::DevelopmentMode); }},
         {"CRÉDITOS",       [&]{ SwitchToState(MenuState::Credits); }},
         {"ACTUALIZAR",     [&]{ /* TODO */ }},
-        {"SALIR",          [&]{ exit(0); }},
+        {"SALIR",          [&]{ RequestExit(); }},
     };
 
     const int N = sizeof(items) / sizeof(items[0]);
@@ -831,7 +888,8 @@ void MenuSystem::RenderLoadGameMenu() {
 }
 
 void MenuSystem::RenderGraphicsMenu() {
-    if (ImGui::Begin("Gráficos")) {
+    if (BeginLargeWindow("Gráficos")) {
+        RenderWindowButtonsTouch();
         static int quality_idx = static_cast<int>(GetConfig().quality);
         const char* quality_labels[] = {"Bajo", "Medio", "Alto", "Ultra", "Personalizado"};
         if (ImGui::Combo("Calidad", &quality_idx, quality_labels, 5)) {
@@ -874,11 +932,7 @@ void MenuSystem::RenderGraphicsMenu() {
             SwitchToState(MenuState::VulkanCatalog);
         }
     }
-    ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
+    EndLargeWindow();
 }
 
 void MenuSystem::RenderLanguageMenu() {
@@ -886,15 +940,12 @@ void MenuSystem::RenderLanguageMenu() {
     const char* languages[] = {"Español", "English", "Francés", "Deutsch", "日本語", "中文"};
 
     if (ImGui::Begin("Idioma")) {
+        RenderWindowButtons();
         if (ImGui::Combo("Idioma", &selected_lang, languages, 6)) {
             GetConfig().language = static_cast<Language>(selected_lang);
         }
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderCheatsMenu() {
@@ -903,20 +954,18 @@ void MenuSystem::RenderCheatsMenu() {
     static bool no_ads = false;
 
     if (ImGui::Begin("Trucos")) {
+        RenderWindowButtons();
         ImGui::Checkbox("Salud Ilimitada", &infinite_health);
         ImGui::Checkbox("Armas Ilimitadas", &infinite_ammunition);
         ImGui::Checkbox("Sin Publicidad", &no_ads);
         ImGui::Checkbox("Activar Trucos", &GetConfig().cheats_enabled);
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderModsMenu() {
     if (ImGui::Begin("Mods")) {
+        RenderWindowButtons();
         if (ImGui::Button("Instalar Mod")) {
             // File dialog
         }
@@ -931,10 +980,6 @@ void MenuSystem::RenderModsMenu() {
         }
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderVulkanCatalogMenu() {
@@ -942,6 +987,7 @@ void MenuSystem::RenderVulkanCatalogMenu() {
     static int selected_driver = 0;
 
     if (ImGui::Begin("Catálogo Vulkan Drivers")) {
+        RenderWindowButtons();
         ImGui::Text("Drivers Vulkan disponibles:");
         ImGui::Spacing();
 
@@ -962,16 +1008,13 @@ void MenuSystem::RenderVulkanCatalogMenu() {
         }
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderRendererSelectorMenu() {
     RendererType current = GetConfig().renderer;
 
     if (ImGui::Begin("Selector de Renderizador")) {
+        RenderWindowButtons();
         if (ImGui::RadioButton("Xenia (Recompilado)", current == RendererType::XeniaBased)) {
             GetConfig().renderer = RendererType::XeniaBased;
         }
@@ -990,14 +1033,11 @@ void MenuSystem::RenderRendererSelectorMenu() {
         ImGui::TextColored(ImVec4(1, 1, 0, 1), "Vulkan recomendado para mejor rendimiento");
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderGraphicsQualityMenu() {
     if (ImGui::Begin("Calidad Gráfica Personalizada")) {
+        RenderWindowButtons();
         ImGui::SliderInt("Resolución", &GetConfig().resolution_width, 720, 3840);
         GetConfig().resolution_height = static_cast<int>(GetConfig().resolution_width * 0.5625f);
 
@@ -1007,14 +1047,11 @@ void MenuSystem::RenderGraphicsQualityMenu() {
         ImGui::SliderFloat("FOV", &GetConfig().fov_scale, 0.5f, 1.5f);
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderCreditsMenu() {
     if (ImGui::Begin("Créditos")) {
+        RenderWindowButtons();
         ImGui::Text("Midnight Club: Los Angeles - Xbox 360 Emulation");
         ImGui::Spacing();
         ImGui::Text("Desarrollado por:");
@@ -1026,14 +1063,11 @@ void MenuSystem::RenderCreditsMenu() {
         ImGui::Text("- ReXGlue SDK Contributors");
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderCrashLogsMenu() {
     if (ImGui::Begin("Logs de Error")) {
+        RenderWindowButtons();
         ImGui::Text("Últimos errores:");
         ImGui::BeginChild("logs", ImVec2(0, 0), true);
         ImGui::Text("No hay errores registrados");
@@ -1048,16 +1082,13 @@ void MenuSystem::RenderCrashLogsMenu() {
         }
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderShaderGeneratorMenu() {
     static bool generate_all = false;
 
     if (ImGui::Begin("Generador de Shaders")) {
+        RenderWindowButtons();
         ImGui::Text("Herramienta para generar shaders optimizados para múltiples dispositivos");
         ImGui::Spacing();
 
@@ -1078,16 +1109,13 @@ void MenuSystem::RenderShaderGeneratorMenu() {
         (void)generate_all;
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderLANMenu() {
     ImGui::Checkbox("Habilitar LAN Mode", &GetConfig().lan_mode_enabled);
 
     if (ImGui::Begin("Modo LAN")) {
+        RenderWindowButtons();
         if (GetConfig().lan_mode_enabled) {
             static char game_tag[64] = "";
             ImGui::InputText("Game Tag", game_tag, 64);
@@ -1106,10 +1134,6 @@ void MenuSystem::RenderLANMenu() {
         ImGui::TextColored(ImVec4(1, 1, 0, 1), "Nota: Requiere conexión WiFi");
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 void MenuSystem::RenderHudControls() {
@@ -1138,6 +1162,7 @@ void MenuSystem::RenderHudControls() {
 
 void MenuSystem::RenderDevelopmentModeMenu() {
     if (ImGui::Begin("Modo Desarrollo")) {
+        RenderWindowButtons();
         ImGui::Checkbox("Modo Dev", &GetConfig().dev_mode);
         ImGui::Checkbox("Debug Info", &GetConfig().show_debug_info);
         RenderHudControls();
@@ -1161,10 +1186,6 @@ void MenuSystem::RenderDevelopmentModeMenu() {
         }
     }
     ImGui::End();
-
-    if (ImGui::Button("< Atrás")) {
-        NavigateBack();
-    }
 }
 
 // Reads "MemAvailable" and "MemTotal" kB from /proc/meminfo; returns {total_kb, avail_kb}.
