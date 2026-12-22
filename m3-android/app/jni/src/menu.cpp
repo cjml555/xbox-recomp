@@ -71,12 +71,14 @@ void MenuSystem::UpdateTouchMapping() {
     }
     const float sx = static_cast<float>(m_display_width) / static_cast<float>(rt_w);
     const float sy = static_cast<float>(m_display_height) / static_cast<float>(rt_h);
+    // The presenter stretches the landscape UI to fill the portrait surface,
+    // so use non-uniform scaling (aspect fit would map touch to the wrong y).
     m_touch_scale = std::min(sx, sy);
-    m_touch_offset_x = (m_display_width - rt_w * m_touch_scale) * 0.5f;
-    m_touch_offset_y = (m_display_height - rt_h * m_touch_scale) * 0.5f;
-    LOGI("Touch mapping: scale=%.3f offset=(%.1f, %.1f) surface=%dx%d rt=%dx%d",
-         (double)m_touch_scale, (double)m_touch_offset_x, (double)m_touch_offset_y,
-         m_display_width, m_display_height, rt_w, rt_h);
+    m_touch_offset_x = 0.0f;
+    m_touch_offset_y = 0.0f;
+    LOGI("Touch mapping: surface=%dx%d rt=%dx%d scale_x=%.3f scale_y=%.3f",
+         m_display_width, m_display_height, rt_w, rt_h, (double)(rt_w / (float)m_display_width),
+         (double)(rt_h / (float)m_display_height));
 }
 
 void MenuSystem::Initialize(rex::ui::ImmediateDrawer* drawer) {
@@ -155,9 +157,12 @@ void MenuSystem::Shutdown() {
 ImVec2 MenuSystem::MapTouchEventCoords(float screen_x, float screen_y) const {
     // Convert from surface-pixel coords into the UI draw-target space used by
     // ImGui (io.DisplaySize, set from the presenter's UIDrawContext in Draw()).
-    const float scale = m_touch_scale > 0.0f ? m_touch_scale : 1.0f;
-    ImVec2 out{(screen_x - m_touch_offset_x) / scale,
-               (screen_y - m_touch_offset_y) / scale};
+    // The UI is stretched to fill the surface, so scale each axis separately.
+    const float sx = (m_display_width > 0 && m_rt_width > 0)
+        ? static_cast<float>(m_rt_width) / static_cast<float>(m_display_width) : 1.0f;
+    const float sy = (m_display_height > 0 && m_rt_height > 0)
+        ? static_cast<float>(m_rt_height) / static_cast<float>(m_display_height) : 1.0f;
+    ImVec2 out{screen_x * sx, screen_y * sy};
     // Clamp into [0, rt] so touches outside the active area don't leak in.
     const float max_x = static_cast<float>(m_rt_width > 0 ? m_rt_width : m_display_width);
     const float max_y = static_cast<float>(m_rt_height > 0 ? m_rt_height : m_display_height);
