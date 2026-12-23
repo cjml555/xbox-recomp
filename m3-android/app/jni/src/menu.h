@@ -120,6 +120,10 @@ private:
     int   m_ft_idx = 0;
     bool m_should_exit = false;
     bool m_game_start_requested = false;
+    // Gamepad A acts as "JUGAR" on the main menu, so the virtual pad starts
+    // the game without touching the touchscreen or the START/MENU button.
+    bool m_last_gamepad_a = false;
+    bool m_gamepad_click_down = false;
     bool m_virtual_gamepad_visible = false;
 
     // Edge-swipe drawer: swipe right from the left edge while in game.

@@ -207,8 +207,46 @@ void MenuSystem::Draw(rex::ui::UIDrawContext& ui_draw_context) {
     // right-hand menu buttons). Keep the hit-testing and drawing in sync.
     GetGamepadManager().SetVirtualGamepadVisible(m_game_running.load());
 
+    // Gamepad A on the main menu is a shortcut for "JUGAR": synthesize a
+    // click on the first item so the virtual pad starts the game without
+    // touching the touchscreen or the START/MENU button.
+    const bool gamepad_a_down = GetGamepadManager().GetState().a;
+    if (m_current_state == MenuState::MainMenu && !m_game_running.load()
+        && gamepad_a_down && !m_last_gamepad_a) {
+        const float margin = 30.0f;
+        const float panelW = ImMin(640.0f, io_.DisplaySize.x - margin * 2.0f);
+        const float pad = 34.0f;
+        const float title_size = ImMin(30.0f, panelW / 18.0f);
+        const float title_line = title_size + 10.0f;
+        const float title_top = 46.0f;
+        const float btn_top = title_top + title_line * 2.0f + 26.0f;
+        const float version_h = 36.0f;
+        const float gap = 14.0f;
+        const float avail_h = io_.DisplaySize.y - margin * 2.0f - btn_top - version_h;
+        const float btnH = ImMax(36.0f, ImMin(74.0f, (avail_h - 6.0f * gap) / 7.0f));
+        const float px = io_.DisplaySize.x - panelW - margin;
+        const float py = io_.DisplaySize.y
+            - (btn_top + 7.0f * btnH + 6.0f * gap + version_h) - margin;
+        const float bx = px + pad;
+        const float by = py + btn_top;
+        const float btnW = panelW - pad * 2.0f;
+        const ImVec2 center(bx + btnW * 0.5f, by + btnH * 0.5f);
+        io_.AddMousePosEvent(center.x, center.y);
+        io_.AddMouseButtonEvent(0, true);
+        m_gamepad_click_down = true;
+        LOGI("Gamepad A -> JUGAR click at %.0f,%.0f", center.x, center.y);
+    }
+    m_last_gamepad_a = gamepad_a_down;
+
     // Start ImGui frame
     ImGui::NewFrame();
+
+    // Release the synthetic button on the next frame so ImGui sees a clean
+    // down/up pair; the click itself is processed by NewFrame above.
+    if (m_gamepad_click_down) {
+        io_.AddMouseButtonEvent(0, false);
+        m_gamepad_click_down = false;
+    }
 
     // Render current menu or HUD. The HUD is drawn last (on top of menus and
     // the virtual pad) so position/size changes are visible live while editing.
