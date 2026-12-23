@@ -420,9 +420,16 @@ bool Hook_MenuCameraPick(rex::ppc::Register& r3) {
 }
 
 bool Hook_MenuKeyDispatch(rex::ppc::Register& r31, rex::ppc::Register& r28, rex::ppc::Register& r27) {
-    (void)r31;
     (void)r28;
     (void)r27;
+    const uint64_t obj = r31.u64;
+    static std::unordered_set<uint64_t> seen;
+    static int n = 0;
+    if (mcla::IsGuestPtr(obj) && seen.emplace(obj).second && n++ < 200) {
+        const uint32_t vt = mcla::ReadGuestBE32(static_cast<uint32_t>(obj));
+        const uint16_t key = mcla::ReadGuestBE16(static_cast<uint32_t>(obj) + 72);
+        SDL_Log("[MCLA_MenuKey] obj=%08X vt=%08X key=%04X", static_cast<unsigned>(obj), vt, key);
+    }
     LogStubOnce("Hook_MenuKeyDispatch");
     return false;
 }

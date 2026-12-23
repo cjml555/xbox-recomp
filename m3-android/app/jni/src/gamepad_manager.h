@@ -142,6 +142,11 @@ public:
     void SetDisplaySize(int w, int h);
     VirtualPadLayout GetLayout() const;
     VirtualZone HitTest(float x, float y) const;
+    // Raw hit-test on the virtual pad layout, ignoring both the physical
+    // connection and the visibility flag. Used only to decide whether a touch
+    // must be swallowed while the pad is inactive (e.g. physical gamepad
+    // connected), not to drive the gamepad state.
+    VirtualZone HitTestVirtual(float x, float y) const;
     static float GetStickRadius() { return 96.0f; }
 
     // Keyboard mapping to virtual gamepad
@@ -154,6 +159,14 @@ private:
     GamepadState m_current_state;
     bool m_initialized = false;
     bool m_virtual_gamepad_visible = false;
+    // True while a physical gamepad owns the state. Used to clear its
+    // buttons/triggers when it disappears so they cannot stick to the guest.
+    // Cached SDL gamepad handle. SDL_GetGamepadFromID only returns handles for
+    // gamepads that were opened with SDL_OpenGamepad, so the manager opens
+    // and owns the first connected gamepad itself.
+    SDL_Gamepad* m_gamepad = nullptr;
+
+    bool m_physical_active = false;
 
     std::array<VirtualTouch, 8> m_touches;
     // The guest input thread is starved under load: on the Motorola it polls
@@ -171,6 +184,8 @@ private:
     void UpdateVirtualState();
     void FlushExpiredReleases();
     void ClearState();
+    void ClearButtons();
+    VirtualZone HitTestInternal(float sx, float sy) const;
 
  public:
     struct PendingKey { uint16_t vk; bool down; };
@@ -237,7 +252,8 @@ class MclaInputDriver final : public rex::input::InputDriver {
     static uint16_t last_buttons = 0xFFFF;
     if (++polls % 5 == 0 || polls <= 3)
       __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
-                          "GetDeviceState #%u id=%d s.a=%d", polls, id, s.a ? 1 : 0);
+                          "GetDeviceState #%u id=%llu s.a=%d", polls,
+                          (unsigned long long)id, s.a ? 1 : 0);
     (void)last_buttons;
 
     uint16_t buttons = 0;

@@ -2,11 +2,13 @@
 #include "gamepad_manager.h"
 #include "config.h"
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_joystick.h>
 #include <android/log.h>
 #include <algorithm>
 #include <cmath>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD", __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MCLA_GPAD", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MCLA_GPAD", __VA_ARGS__)
 
 namespace mcla {
@@ -24,6 +26,10 @@ void GamepadManager::Initialize() {
 }
 
 void GamepadManager::Shutdown() {
+    if (m_gamepad) {
+        SDL_CloseGamepad(m_gamepad);
+        m_gamepad = nullptr;
+    }
     SDL_Log("GamepadManager shutdown");
     m_initialized = false;
 }
@@ -33,30 +39,118 @@ void GamepadManager::SetDisplaySize(int w, int h) {
     m_display_height = h > 0 ? h : 1080;
 }
 
-void GamepadManager::Update() {
-    ClearState();
-    FlushExpiredReleases();
-    static int ucount = 0;
-    if (++ucount % 30 == 0)
-      __android_log_print(ANDROID_LOG_INFO, "MCLA_UPDATE", "Update #%d", ucount);
-
+static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
+                                      SDL_Gamepad** owned) {
+    if (joystick_count) {
+        SDL_JoystickID* joysticks = SDL_GetJoysticks(joystick_count);
+        SDL_free(joysticks);
+    }
     int count = 0;
-    SDL_JoystickID* joysticks = SDL_GetGamepads(&count);
+    SDL_JoystickID* ids = SDL_GetGamepads(&count);
+    if (!ids) return nullptr;
 
-    if (joysticks && count > 0) {
-        SDL_Gamepad* gp = SDL_GetGamepadFromID(joysticks[0]);
-        if (gp) {
-            UpdatePhysicalState(gp, m_current_state);
-            m_current_state.type = GamepadType::Physical;
-            m_current_state.connected = true;
-            return;
+    // Drop the cached controller if it was unplugged. SDL_GetGamepadFromID
+    // only returns a pointer for already-open gamepads, so open the first
+    // available one here; otherwise the manager would see gamepads=1 but
+    // still have no handle and fall back to the virtual pad.
+    if (*owned) {
+        bool still_connected = false;
+        for (int i = 0; i < count; ++i) {
+            if (SDL_GetGamepadFromID(ids[i]) == *owned) {
+                still_connected = true;
+                break;
+            }
+        }
+        if (!still_connected) {
+            SDL_CloseGamepad(*owned);
+            *owned = nullptr;
         }
     }
 
-    if (!m_current_state.connected) {
+    static int find_dbg = 0;
+    if ((++find_dbg % 300) == 0) {
+        LOGI("GamepadManager: find dbg count=%d owned=%p ids=%p", count, (void*)*owned, (void*)ids);
+    }
+
+    SDL_Gamepad* found = *owned;
+    for (int i = 0; i < count && !found; ++i) {
+        found = SDL_GetGamepadFromID(ids[i]);
+        if (!found) found = SDL_OpenGamepad(ids[i]);
+    }
+    if (found) {
+        if (found != *owned) {
+            if (*owned) SDL_CloseGamepad(*owned);
+            *owned = found;
+            const char* mapping = SDL_GetGamepadMapping(found);
+            LOGI("GamepadManager: opened gamepad name=%s mapping=%s",
+                 SDL_GetGamepadName(found), mapping ? mapping : "(none)");
+        }
+    }
+    SDL_free(ids);
+    if (gamepad_count) *gamepad_count = count;
+    return found;
+}
+
+void GamepadManager::Update() {
+    // SDL3 only refreshes the gamepad/joystick state when events are pumped
+    // or the joysticks are updated. The app's loop may not call SDL_PollEvent
+    // every frame, so force the update here: without it the gamepad stays at
+    // zero even though /dev/uinput events are arriving (verified with the
+    // uinput harness reader: RDEV: type=1 code=188 val=1).
+    // Pump the SDL event loop so the gamepad/joystick state is refreshed
+    // before we read it. SDL_UpdateJoysticks alone doesn't update the gamepad
+    // state (this is why phys dbg stayed A=0 while the menu saw the event).
+    SDL_PumpEvents();
+    SDL_UpdateJoysticks();
+    ClearState();
+    FlushExpiredReleases();
+    static int ucount = 0;
+    ++ucount;
+
+    int joystick_count = 0;
+    int gamepad_count = 0;
+    SDL_Gamepad* gp = FindFirstGamepad(&joystick_count, &gamepad_count, &m_gamepad);
+
+    if (gp) {
+        if (!m_physical_active) {
+            LOGI("GamepadManager: physical gamepad detected (joysticks=%d gamepads=%d)",
+                 joystick_count, gamepad_count);
+        }
+        UpdatePhysicalState(gp, m_current_state);
+        m_current_state.type = GamepadType::Physical;
+        m_current_state.connected = true;
+        m_physical_active = true;
+    } else if (joystick_count > 0) {
+        // A joystick exists but SDL has no gamepad mapping for it. Treat it
+        // as physical so the overlay disappears; otherwise we would show a
+        // pad that cannot actually drive the game.
+        if (m_physical_active) {
+            ClearButtons();
+            m_physical_active = false;
+            LOGW("GamepadManager: unmapped joystick detected (joysticks=%d gamepads=%d)",
+                 joystick_count, gamepad_count);
+        } else {
+            ClearButtons();
+        }
+        m_current_state.type = GamepadType::Physical;
+        m_current_state.connected = true;
+    } else {
+        if (m_physical_active) {
+            ClearButtons();
+            m_physical_active = false;
+            LOGI("GamepadManager: physical gamepad disconnected");
+        }
         m_current_state.type = GamepadType::Virtual;
         UpdateVirtualState();
         m_current_state.connected = true;
+    }
+
+    if (ucount % 30 == 0) {
+        __android_log_print(ANDROID_LOG_INFO, "MCLA_UPDATE",
+            "Update #%d type=%d joysticks=%d gamepads=%d physical=%d visible=%d",
+            ucount, static_cast<int>(m_current_state.type),
+            joystick_count, gamepad_count, m_physical_active,
+            m_virtual_gamepad_visible);
     }
 }
 
@@ -102,6 +196,24 @@ void GamepadManager::ClearState() {
     m_current_state.dpad_y = 0;
     m_current_state.type = GamepadType::Unknown;
     m_current_state.connected = false;
+}
+
+void GamepadManager::ClearButtons() {
+    m_current_state.a = false;
+    m_current_state.b = false;
+    m_current_state.x = false;
+    m_current_state.y = false;
+    m_current_state.lb = false;
+    m_current_state.rb = false;
+    m_current_state.back = false;
+    m_current_state.start = false;
+    m_current_state.guide = false;
+    m_current_state.lstick = false;
+    m_current_state.rstick = false;
+    m_current_state.left_trigger = 0.0f;
+    m_current_state.right_trigger = 0.0f;
+    m_current_state.left_motor = 0.0f;
+    m_current_state.right_motor = 0.0f;
 }
 
 static bool IsLatchZone(VirtualZone z) {
@@ -255,7 +367,7 @@ VirtualPadLayout GamepadManager::GetLayout() const {
     return VirtualPadLayout::Make(m_display_width, m_display_height, GetConfig().pad);
 }
 
-VirtualZone GamepadManager::HitTest(float sx, float sy) const {
+VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
     static int htc = 0;
     if (htc < 6) { htc++;
       __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
@@ -263,10 +375,8 @@ VirtualZone GamepadManager::HitTest(float sx, float sy) const {
                           m_virtual_gamepad_visible ? 1 : 0, m_display_width,
                           m_display_height);
     }
-    if (!m_virtual_gamepad_visible || m_display_width <= 0 || m_display_height <= 0)
+    if (m_display_width <= 0 || m_display_height <= 0)
         return VirtualZone::None;
-    // The virtual pad only exists while no physical controller is detected.
-    if (m_current_state.type == GamepadType::Physical) return VirtualZone::None;
 
     const VirtualPadLayout L = GetLayout();
     auto in_circ = [](float px, float py, VirtualPadLayout::Point c, float r) {
@@ -305,6 +415,21 @@ VirtualZone GamepadManager::HitTest(float sx, float sy) const {
     if (in_rect(sx, sy, L.menu, L.vm_w, L.vm_h)) return VirtualZone::Menu;
 
     return VirtualZone::None;
+}
+
+VirtualZone GamepadManager::HitTest(float sx, float sy) const {
+    // Input only comes from the virtual pad while no physical controller is
+    // present. When a physical pad is connected, touches must not feed the
+    // virtual button state even if the layout geometry matches.
+    if (m_current_state.type == GamepadType::Physical)
+        return VirtualZone::None;
+    return HitTestInternal(sx, sy);
+}
+
+VirtualZone GamepadManager::HitTestVirtual(float sx, float sy) const {
+    // Geometry-only variant for input routing: used while the pad is inactive
+    // so touches inside its old bounds are not delivered to ImGui as clicks.
+    return HitTestInternal(sx, sy);
 }
 
 static uint16_t ZoneVirtualKey(VirtualZone z) {
@@ -424,6 +549,16 @@ void GamepadManager::UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& sta
 
     if (std::fabs(state.left_x) > 0.7f) state.dpad_x = state.left_x > 0 ? 1 : -1;
     if (std::fabs(state.left_y) > 0.7f) state.dpad_y = state.left_y > 0 ? -1 : 1;
+
+    static int dbg = 0;
+    if ((++dbg % 60) == 0) {
+        LOGI("GamepadManager: phys dbg A=%d B=%d X=%d Y=%d LB=%d RB=%d start=%d axes=(%d,%d,%d,%d)",
+             state.a, state.b, state.x, state.y, state.lb, state.rb, state.start,
+             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX),
+             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY),
+             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX),
+             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY));
+    }
 }
 
 void GamepadManager::ToggleVirtualGamepad() {
@@ -453,16 +588,14 @@ void GamepadManager::SetVibration(float left, float right) {
     m_current_state.left_motor  = left;
     m_current_state.right_motor = right;
 
-    int count = 0;
-    SDL_JoystickID* joysticks = SDL_GetGamepads(&count);
-    if (joysticks && count > 0) {
-        SDL_Gamepad* gp = SDL_GetGamepadFromID(joysticks[0]);
-        if (gp) {
-            SDL_RumbleGamepad(gp,
-                static_cast<uint16_t>(left  * 0xFFFF),
-                static_cast<uint16_t>(right * 0xFFFF),
-                1000);
-        }
+    int joystick_count = 0;
+    int gamepad_count = 0;
+    SDL_Gamepad* gp = FindFirstGamepad(&joystick_count, &gamepad_count, &m_gamepad);
+    if (gp) {
+        SDL_RumbleGamepad(gp,
+            static_cast<uint16_t>(left  * 0xFFFF),
+            static_cast<uint16_t>(right * 0xFFFF),
+            1000);
     }
 }
 
