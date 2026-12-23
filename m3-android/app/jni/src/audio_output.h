@@ -28,6 +28,7 @@
 #include <rex/thread.h>
 
 #include <android/log.h>
+#include <atomic>
 #include <dlfcn.h>
 
 #define LOG_TAG "MCLA_JNI_AUDIO"
@@ -219,12 +220,20 @@ class AAudioDriver final : public rex::audio::AudioDriver {
 
   void Shutdown() {
     AAudioApi& A = GetAAudio();
-    std::lock_guard lock(mutex_);
+    // The callback takes mutex_ on every invocation. Holding it across
+    // Stream_close would deadlock: AAudio waits for the callback thread while
+    // the callback waits for this mutex. Stop and close outside the lock, and
+    // tell the callback to return STOP so it exits before the queues are cleared.
+    {
+      std::lock_guard lock(mutex_);
+      shutting_down_.store(true, std::memory_order_release);
+    }
     if (stream_) {
       A.Stream_requestStop(stream_);
       A.Stream_close(stream_);
       stream_ = nullptr;
     }
+    std::lock_guard lock(mutex_);
     for (float* f : queued_) delete[] f;
     queued_.clear();
     for (float* f : unused_) delete[] f;
@@ -240,7 +249,13 @@ class AAudioDriver final : public rex::audio::AudioDriver {
   static int32_t DataCallback(void* stream, void* userdata, void* audio_data, int32_t num_frames) {
     auto* self = static_cast<AAudioDriver*>(userdata);
     float* dst = static_cast<float*>(audio_data);
+    if (self->shutting_down_.load(std::memory_order_acquire)) {
+      return kAaudioCallbackStop;
+    }
     std::lock_guard lock(self->mutex_);
+    if (self->shutting_down_.load(std::memory_order_acquire)) {
+      return kAaudioCallbackStop;
+    }
     int32_t frames_left = num_frames;
     float peak = 0.0f;
     while (frames_left > 0 && !self->queued_.empty()) {
@@ -277,6 +292,7 @@ class AAudioDriver final : public rex::audio::AudioDriver {
   uint32_t submitted_frames_ = 0;
   uint64_t callback_calls_ = 0;
   uint64_t callback_frames_ = 0;
+  std::atomic<bool> shutting_down_{false};
   std::mutex mutex_;
 };
 
