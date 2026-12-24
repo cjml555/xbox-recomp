@@ -447,6 +447,12 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         }
     }
 
+    // The audio worker's frame semaphore tops out at audio_maxqframes (default 8
+    // = 43 ms of guest audio). Raise it so a brief guest hiccup doesn't drain
+    // the AAudio queue: ~26% of callback polls found queued_ == 0, each one
+    // zero-filling a 964-frame burst (20 ms of silence) — the audible dropouts.
+    rex::cvar::SetFlagByName("audio_maxqframes", "16");
+
     // Create runtime instance
     g_runtime = new rex::Runtime(
         xex_dir, xex_dir, {},
