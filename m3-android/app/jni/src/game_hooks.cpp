@@ -133,6 +133,18 @@ MCLA_TIMED_WRAPPER(rex_sub_823057E8)
 MCLA_TIMED_WRAPPER(rex_sub_821C90C0)
 MCLA_TIMED_WRAPPER(rex_sub_822A39C8)
 MCLA_TIMED_WRAPPER(rex_sub_821CE490)
+MCLA_TIMED_WRAPPER(rex_sub_8260EBB8)
+MCLA_TIMED_WRAPPER(rex_sub_8260D8C8)
+MCLA_TIMED_WRAPPER(rex_sub_82322DE0)
+MCLA_TIMED_WRAPPER(rex_sub_82322C78)
+MCLA_TIMED_WRAPPER(rex_sub_82313F38)
+MCLA_TIMED_WRAPPER(rex_sub_823078D8)
+MCLA_TIMED_WRAPPER(rex_sub_822A39C0)
+MCLA_TIMED_WRAPPER(rex_sub_823788C8)
+MCLA_TIMED_WRAPPER(rex_sub_82322FA8)
+MCLA_TIMED_WRAPPER(rex_sub_82205248)
+MCLA_TIMED_WRAPPER(rex_sub_821C9078)
+MCLA_TIMED_WRAPPER(rex_sub_8217D918)
 
 namespace mcla {
 
@@ -609,32 +621,87 @@ bool Hook_PopulateRedirect(rex::ppc::Register& r3) {
     return false;
 }
 
+namespace {
+// Port of LARecomp's pump_wake.cpp "pump_wake_on_demand" (POSIX/Android):
+// the game's frame-pacing thread ends every round with Sleep(ms) (7 ms). That
+// Sleep is replaced by a wait on a condition variable that the main thread's
+// ring wait signals when it is waiting for a free slot, so the round comes at
+// once instead of at the fixed 7 ms rhythm. Off when the process has too few
+// CPUs, with an audio-mixer watchdog (40 ms gap while a round came early within
+// 2 s -> back to the game's own Sleep for 60 s, off for the session on a
+// second trip).
+std::mutex g_pump_mutex;
+std::condition_variable g_pump_cv;
+bool g_pump_wake_flag = false;
+std::atomic<bool> g_pump_waiting{false};
+std::atomic<int64_t> g_pump_last_early_ns{0};
+std::atomic<int64_t> g_pump_mixer_ns{0};
+std::atomic<int64_t> g_pump_paused_until_ns{0};
+std::atomic<uint32_t> g_pump_trips{0};
+
+int64_t PumpNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+bool PumpEnoughProcessors() {
+    static const bool ok = [] {
+        unsigned n = std::thread::hardware_concurrency();
+        if (n != 0 && n < 4) {
+            SDL_Log("[PumpWake] off: %u logical processors, 4 needed", n);
+        }
+        return n == 0 || n >= 4;
+    }();
+    return ok;
+}
+bool PumpAllowed(int64_t now) {
+    return PumpEnoughProcessors() && g_pump_trips.load(std::memory_order_relaxed) < 2 &&
+           now >= g_pump_paused_until_ns.load(std::memory_order_relaxed);
+}
+void PumpWake() {
+    { std::lock_guard<std::mutex> lk(g_pump_mutex); g_pump_wake_flag = true; }
+    g_pump_cv.notify_all();
+}
+void PumpWakeIfWaiting(uint32_t r31) {
+    if (!g_pump_waiting.load(std::memory_order_acquire)) return;
+    // Same ring selector as LARecomp: rlwinm r8,r11,30,2,28 on ctx+199.
+    const uint32_t v = mcla::IsGuestPtr(r31 + 199) ? mcla::ReadGuestU8(r31 + 199) : 0;
+    if (((v >> 2) & 0x38) != 0) return;
+    PumpWake();
+}
+}  // namespace
+
 bool Hook_PumpWake(rex::ppc::Register& r3) {
     const uint32_t ms = r3.u32;
-    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-    
-    // Simple frame pacing: if ms == 0, let vanilla run
-    if (ms == 0) return false;
-    
+    const int64_t now = PumpNowNs();
+    if (ms == 0 || !PumpAllowed(now)) return false;
     static std::once_flag announced;
     std::call_once(announced, [] {
-        SDL_Log("[PumpWake] Frame pacing enabled");
+        SDL_Log("[PumpWake] on: the frame-pacing thread comes round when the main thread waits for it");
     });
-    
-    // For Android, we use a simple sleep instead of Win32 events
-    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    {
+        std::lock_guard<std::mutex> lk(g_pump_mutex);
+        g_pump_wake_flag = false;
+    }
+    g_pump_waiting.store(true, std::memory_order_seq_cst);
+    bool early;
+    {
+        std::unique_lock<std::mutex> lk(g_pump_mutex);
+        early = g_pump_cv.wait_for(lk, std::chrono::milliseconds(ms),
+                                   [] { return g_pump_wake_flag; });
+    }
+    g_pump_waiting.store(false, std::memory_order_seq_cst);
+    if (early) {
+        if (g_pump_last_early_ns.exchange(PumpNowNs(), std::memory_order_relaxed) == 0) {
+            SDL_Log("[PumpWake] first round that came early");
+        }
+    }
     return true;
 }
 
 bool Hook_PumpWakeRingWait(rex::ppc::Register& r31, rex::ppc::Register& r30, rex::ppc::Register& r29, rex::ppc::Register& r26, rex::ppc::Register& r3) {
-    (void)r31;
-    (void)r30;
-    (void)r29;
-    (void)r26;
-    (void)r3;
-    LogStubOnce("Hook_PumpWakeRingWait");
-    return false;
+    (void)r30; (void)r29; (void)r26; (void)r3;
+    PumpWakeIfWaiting(r31.u32);
+    return false;  // keep the game's own ring polling
 }
 
 bool Hook_RexGlueCancel(rex::ppc::Register& r31) {
@@ -1350,13 +1417,32 @@ void Hook_PropOwnerFreed(rex::ppc::Register& r31, rex::ppc::Register& r1) {
 }
 
 void Hook_PumpWakeMixerDone() {
-    // Mixer-done callback from the audio pump wake path.
-    // On Android the guest audio pump is driven from the main loop;
-    // this callback only needs to acknowledge completion.
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[PumpWake] MixerDone hook installed");
-    });
+    // Audio mixer watchdog (port of LARecomp pump_wake.cpp): the mixer reports a
+    // finished frame here. A gap of 40 ms or more since the previous one is the
+    // audio running dry; with the wake on and a round that came early within 2 s
+    // it trips the on-demand wake (60 s pause, off for the session on a 2nd trip).
+    const int64_t now = PumpNowNs();
+    const int64_t last = g_pump_mixer_ns.exchange(now, std::memory_order_relaxed);
+    if (last == 0) {
+        SDL_Log("[PumpWake] the audio watchdog sees the mixer");
+        return;
+    }
+    if (now - last < 40'000'000) return;
+    const int64_t gap_ms = (now - last) / 1'000'000;
+    const int64_t early = g_pump_last_early_ns.load(std::memory_order_relaxed);
+    if (early != 0 && now - early < 2'000'000'000 && PumpAllowed(now)) {
+        const uint32_t trips = g_pump_trips.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (trips == 1) g_pump_paused_until_ns.store(now + 60'000'000'000LL, std::memory_order_relaxed);
+        SDL_Log("[PumpWake] mixer idle %lld ms while the thread was coming round early: %s",
+                (long long)gap_ms,
+                trips == 1 ? "back to the game's own Sleep for 60 s, off for the session if it happens again"
+                           : "off for the rest of the session");
+        return;
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 50) {
+        SDL_Log("[PumpWake] mixer idle %lld ms", (long long)gap_ms);
+    }
 }
 
 void Hook_PumpWakeSlotFreed() {
