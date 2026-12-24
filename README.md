@@ -13,7 +13,7 @@
 
 El código nativo de Xbox 360 (PowerPC Xenon) se traduce a C++ y se compila como librería nativa ARM64 (`libmcla_main.so`) con presentación **Vulkan** y audio **AAudio**.
 
-> **Estado:** **M4 alcanzado** — arranca, menú, título y gameplay en un Motorola Edge 50 Fusion (Snapdragon, Adreno, Android 16) a ~60 FPS (tope configurable).
+> **Estado:** **M4 alcanzado** — arranca, menú, título y gameplay en un Motorola Edge 50 Fusion (Snapdragon, Adreno, Android 16) a ~45–52 FPS reales presentados (tope configurable; picos de frametime de 150 ms en la pantalla de título).
 
 ---
 
@@ -38,17 +38,17 @@ El código nativo de Xbox 360 (PowerPC Xenon) se traduce a C++ y se compila como
 
 ![Menú principal del launcher](docs/screenshots/launcher.png)
 
-*Menú principal del launcher (117 FPS): JUGAR, CONFIGURACIÓN, CONTROLES, DESARROLLO, CRÉDITOS, ACTUALIZAR y SALIR.*
+*Menú principal del launcher: JUGAR, CONFIGURACIÓN, CONTROLES, DESARROLLO, CRÉDITOS, ACTUALIZAR y SALIR.*
 
 | Pantalla de título | Carga |
 |:---:|:---:|
 | ![Pantalla de título](docs/screenshots/title.png) | ![Pantalla de carga](docs/screenshots/loading.png) |
-| *Pantalla de título con los controles táctiles en pantalla.* | *Pantalla de carga (118 FPS).* |
+| *Pantalla de título con los controles táctiles en pantalla.* | *Pantalla de carga.* |
 
 | Logo MCLA | Título sobre Los Ángeles |
 |:---:|:---:|
 | ![Logo MCLA](docs/screenshots/logo.png) | ![Título sobre Los Ángeles](docs/screenshots/title-los-angeles.png) |
-| *Logo MCLA (59,5 FPS).* | *Pantalla de título sobre el centro de Los Ángeles, con el pad virtual visible.* |
+| *Logo MCLA.* | *Pantalla de título sobre el centro de Los Ángeles, con el pad virtual visible.* |
 
 ---
 
@@ -73,7 +73,7 @@ El código nativo de Xbox 360 (PowerPC Xenon) se traduce a C++ y se compila como
 | **M1 — SDK ReXGlue ARM64** | ✅ | SDK v0.10.0 compilado para Android ARM64 con Vulkan; `rexglue codegen` funcional |
 | **M2 — Codegen** | ✅ | 122 `.cpp` + 123 `.h`; ~29.797 funciones recompiladas |
 | **M3 — App Android** | ✅ | 120 particiones enlazadas en `libmcla_main.so`; JNI + menú + input táctil/gamepad |
-| **M4 — Boot en hardware real** | ✅ | Motorola Edge 50 Fusion: arranque, menú, título y gameplay; ~60 FPS |
+| **M4 — Boot en hardware real** | ✅ | Motorola Edge 50 Fusion: arranque, menú, título y gameplay; ~45–52 FPS reales (HUD del bucle marca ~60) |
 | **M5 — Audio y rendimiento** | 🔄 | Audio AAudio estable; optimización de CPU/GPU en curso |
 
 ### Hecho recientemente (24-dic-2026)
