@@ -145,33 +145,50 @@ class AAudioDriver final : public rex::audio::AudioDriver {
     AAudioApi& A = GetAAudio();
     if (!A.Load()) return false;
 
-    void* builder = nullptr;
-    if (A.StreamBuilder_create(&builder) != 0 || !builder) {
-      LOGE("[aaudio] createStreamBuilder failed");
-      return false;
-    }
-    A.StreamBuilder_setDirection(builder, kAaudioDirectionOutput);
-    A.StreamBuilder_setFormat(builder, kAaudioFormatFloat);
-    A.StreamBuilder_setSampleRate(builder, kFrameFreq);
-    A.StreamBuilder_setChannelCount(builder, 2);
-    A.StreamBuilder_setSharingMode(builder, kAaudioSharingShared);
-    A.StreamBuilder_setDataCallback(builder, reinterpret_cast<void*>(&AAudioDriver::DataCallback),
-                                    this);
-
+    // Low-latency mode gives small bursts (less audio to zero-fill on an
+    // underrun), but on some devices (Moto/Android 16) LOW_LATENCY + SHARED
+    // fails with AAUDIO_ERROR_ILLEGAL_ARGUMENT. Try it once, then fall back to
+    // the default performance mode.
     void* stream = nullptr;
-    if (A.StreamBuilder_openStream(builder, &stream) != 0 || !stream) {
-      LOGE("[aaudio] openStream failed");
+    bool low_latency = false;
+    for (int attempt = 0; attempt < 2 && !stream; ++attempt) {
+      void* builder = nullptr;
+      if (A.StreamBuilder_create(&builder) != 0 || !builder) {
+        LOGE("[aaudio] createStreamBuilder failed");
+        return false;
+      }
+      A.StreamBuilder_setDirection(builder, kAaudioDirectionOutput);
+      A.StreamBuilder_setFormat(builder, kAaudioFormatFloat);
+      A.StreamBuilder_setSampleRate(builder, kFrameFreq);
+      A.StreamBuilder_setChannelCount(builder, 2);
+      A.StreamBuilder_setSharingMode(builder, kAaudioSharingShared);
+      if (attempt == 0) {
+        A.StreamBuilder_setPerformanceMode(builder, kAaudioPerfLowLatency);
+      }
+      A.StreamBuilder_setDataCallback(builder, reinterpret_cast<void*>(&AAudioDriver::DataCallback),
+                                      this);
+      const int open_rc = A.StreamBuilder_openStream(builder, &stream);
       A.StreamBuilder_delete(builder);
+      if (open_rc == 0 && stream) {
+        low_latency = (attempt == 0);
+      } else {
+        stream = nullptr;
+        if (attempt == 0) LOGW("[aaudio] low-latency open failed, retrying default mode");
+      }
+    }
+    if (!stream) {
+      LOGE("[aaudio] openStream failed");
       return false;
     }
-    A.StreamBuilder_delete(builder);
     stream_ = stream;
 
     int32_t burst = A.Stream_getFramesPerBurst(stream);
+    int32_t capacity = A.Stream_getBufferCapacityInFrames(stream);
+    int32_t bufsize = 0;
     if (burst > 0) {
-      int32_t capacity = A.Stream_getBufferCapacityInFrames(stream);
       int32_t want = capacity > 0 ? capacity / 2 : burst * 4;
       A.Stream_setBufferSizeInFrames(stream, want);
+      bufsize = want;
     }
 
     if (A.Stream_requestStart(stream) != 0) {
@@ -179,7 +196,8 @@ class AAudioDriver final : public rex::audio::AudioDriver {
       return false;
     }
 
-    LOGI("[aaudio] opened successfully: 2ch, %d Hz, burst=%d", kFrameFreq, burst);
+    LOGI("[aaudio] opened successfully: 2ch, %d Hz, low_latency=%d burst=%d capacity=%d bufsize=%d",
+         kFrameFreq, low_latency ? 1 : 0, burst, capacity, bufsize);
     return true;
   }
 
@@ -308,6 +326,9 @@ class AAudioDriver final : public rex::audio::AudioDriver {
     }
     int32_t frames_left = num_frames;
     float peak = 0.0f;
+    if (self->queued_.empty()) {
+      ++self->underrun_callbacks_;
+    }
     size_t offset = self->front_offset_;
     while (frames_left > 0 && !self->queued_.empty()) {
       float* src = self->queued_.front();
@@ -336,9 +357,10 @@ class AAudioDriver final : public rex::audio::AudioDriver {
     }
     ++self->callback_calls_;
     if ((self->callback_calls_ % 50) == 1) {
-      LOGI("[aaudio] callback #%llu frames=%llu queued=%zu peak=%.4f",
+      LOGI("[aaudio] callback #%llu frames=%llu queued=%zu peak=%.4f underruns=%llu",
            static_cast<unsigned long long>(self->callback_calls_),
-           static_cast<unsigned long long>(self->callback_frames_), self->queued_.size(), peak);
+           static_cast<unsigned long long>(self->callback_frames_), self->queued_.size(), peak,
+           static_cast<unsigned long long>(self->underrun_callbacks_));
     }
     return kAaudioCallbackContinue;
   }
@@ -351,6 +373,7 @@ class AAudioDriver final : public rex::audio::AudioDriver {
   uint32_t submitted_frames_ = 0;
   uint64_t callback_calls_ = 0;
   uint64_t callback_frames_ = 0;
+  uint64_t underrun_callbacks_ = 0;
   FILE* dump_file_ = nullptr;
   FILE* guest_file_ = nullptr;
   bool dump_checked_ = false;
