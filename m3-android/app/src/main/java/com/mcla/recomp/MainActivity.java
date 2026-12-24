@@ -51,6 +51,7 @@ public class MainActivity extends SDLActivity
     public native void nativeOnResume();
     public native void nativeOnSurfaceCreated(int width, int height);
     public native void nativeOnSurfaceChanged(int width, int height);
+    public native void nativeOnSurfaceDestroyed();
     public native void nativeOnTouchEvent(int action, float x, float y, int pointerId);
     public native void nativeOnKeyEvent(int keyCode, int action);
     public native void nativeSetAssetManager(android.content.res.AssetManager assetManager);
@@ -185,12 +186,25 @@ public class MainActivity extends SDLActivity
         nativeOnSurfaceChanged(width, height);
     }
 
+    @Override
+    public void onSurfaceDestroyed() {
+        Log.i(TAG, "surfaceDestroyed");
+        nativeOnSurfaceDestroyed();
+    }
+
     // ---- Input forwarding ---------------------------------------------------
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int action = event.getAction();
         int keyCode = event.getKeyCode();
+        // Never swallow the volume keys: if we return true for them the system
+        // never sees them and the media volume can't be changed while focused.
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_MUTE) {
+            return super.dispatchKeyEvent(event);
+        }
         nativeOnKeyEvent(keyCode, action == android.view.KeyEvent.ACTION_DOWN ? 0 : 1);
         // Consume — do NOT call super.dispatchKeyEvent as SDLSurface's onKey
         // would also handle it and double-push.

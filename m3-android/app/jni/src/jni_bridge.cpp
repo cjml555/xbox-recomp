@@ -111,7 +111,6 @@ static std::thread* g_game_thread = nullptr;
 static rex::Runtime* g_runtime = nullptr;
 static float g_fps = 0.0f;
 static int g_frame_count = 0;
-static int g_target_fps = 120;  // Edge 50 Fusion runs 120 Hz; 0 = uncapped
 // Per-frame time tracking for the MangoHUD-style frametime graph.
 static std::chrono::high_resolution_clock::time_point g_last_frame_time;
 static std::chrono::high_resolution_clock::time_point g_last_fps_time;
@@ -684,10 +683,12 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         }
 
         // Frame-rate cap — PaintFromUIThread may return early if Vulkan swapchain
-        // isn't waiting on vsync, so enforce a ceiling here.  Target 60 FPS to keep
-        // CPU/GPU sane on any device while still feeling smooth.
-        if (g_target_fps > 0) {
-            uint64_t kMinFrameNs = UINT64_C(1'000'000'000) / g_target_fps;
+        // isn't waiting on vsync, so enforce a ceiling here. The cap comes from
+        // the video settings (config.target_fps, 0 = uncapped) so the user can
+        // trade smoothness for heat/battery while the game is running.
+        const int target_fps = mcla::GetConfig().target_fps;
+        if (target_fps > 0) {
+            uint64_t kMinFrameNs = UINT64_C(1'000'000'000) / static_cast<uint64_t>(target_fps);
             auto frame_end = std::chrono::high_resolution_clock::now();
             auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(frame_end - now).count();
             int64_t remaining_ns = static_cast<int64_t>(kMinFrameNs) - static_cast<int64_t>(elapsed_ns);
@@ -794,6 +795,24 @@ Java_com_mcla_recomp_MainActivity_nativeOnSurfaceCreated(JNIEnv* env, jobject ob
     g_surface_width.store(width);
     g_surface_height.store(height);
     g_surface_ready.store(true);
+    // SDLActivity.onNativeSurfaceCreated() already published the new
+    // ANativeWindow into the SDL window's properties. The presenter still holds
+    // the VkSurfaceKHR of the previous (now abandoned) window, which makes
+    // vkCreateAndroidSurfaceKHR / queue operations fail after a resume; detach
+    // and re-attach so Window::CreateSurfaceImpl builds a fresh surface.
+    if (g_window && g_presenter) {
+        g_window->SetPresenter(nullptr);
+        g_window->SetPresenter(g_presenter);
+        LOGI("nativeOnSurfaceCreated: presenter surface re-attached");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mcla_recomp_MainActivity_nativeOnSurfaceDestroyed(JNIEnv* env, jobject obj) {
+    LOGI("nativeOnSurfaceDestroyed");
+    if (g_window) {
+        g_window->SetPresenter(nullptr);
+    }
 }
 
 JNIEXPORT void JNICALL

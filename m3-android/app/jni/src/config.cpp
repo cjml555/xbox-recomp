@@ -27,6 +27,7 @@ bool Config::Save(const std::string& path) {
         j["resolution_width"] = resolution_width;
         j["resolution_height"] = resolution_height;
         j["vsync"] = vsync;
+        j["target_fps"] = target_fps;
         j["msaa_enabled"] = msaa_enabled;
         j["msaa_samples"] = msaa_samples;
         j["motion_blur"] = motion_blur;
@@ -114,6 +115,7 @@ bool Config::Load(const std::string& path) {
         resolution_width = j.value("resolution_width", resolution_width);
         resolution_height = j.value("resolution_height", resolution_height);
         vsync = j.value("vsync", vsync);
+        target_fps = std::clamp(j.value("target_fps", target_fps), 0, 240);
         msaa_enabled = j.value("msaa_enabled", msaa_enabled);
         msaa_samples = j.value("msaa_samples", msaa_samples);
         motion_blur = j.value("motion_blur", motion_blur);

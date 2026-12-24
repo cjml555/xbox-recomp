@@ -31,6 +31,7 @@ public class MCLASurface extends SDLSurface {
     public interface OnSurfaceLifecycleListener {
         void onSurfaceCreated(int width, int height);
         void onSurfaceChanged(int width, int height);
+        void onSurfaceDestroyed();
     }
 
     public MCLASurface(Context context, OnSurfaceLifecycleListener listener) {
@@ -60,6 +61,9 @@ public class MCLASurface extends SDLSurface {
         // SDLActivity.handleNativeState() and can pause our custom game thread.
         if (sNativeReady) {
             SDLActivity.onNativeSurfaceDestroyed();
+        }
+        if (mListener != null) {
+            mListener.onSurfaceDestroyed();
         }
     }
 

@@ -108,10 +108,75 @@ extern "C" void __imp__rex_sub_823ECA40(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823ECA40(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
     const bool log = (++n <= 4 || (n % 1000) == 0);
-    if (log) SDL_Log("[MCLA_AudioTrace] ec40 call #%u", n);
+    if (log) {
+        const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
+        uint32_t iface = 0, vt = 0, slot = 0;
+        if (mcla::IsGuestPtr(obj)) {
+            iface = mcla::ReadGuestBE32(obj + 64);
+            if (mcla::IsGuestPtr(iface)) {
+                vt = mcla::ReadGuestBE32(iface);
+                if (mcla::IsGuestPtr(vt)) slot = mcla::ReadGuestBE32(vt + 68);
+            }
+        }
+        SDL_Log("[MCLA_AudioTrace] ec40 call #%u obj=0x%08X iface=0x%08X vt=0x%08X slot68=0x%08X",
+                n, obj, iface, vt, slot);
+        const uint32_t r13 = static_cast<uint32_t>(ctx.r13.u32);
+        uint32_t cur_thread = 0;
+        if (mcla::IsGuestPtr(r13)) cur_thread = mcla::ReadGuestBE32(r13 + 256);
+        SDL_Log("[MCLA_AudioTrace] ec40 r13=0x%08X cur_thread(r13+256)=0x%08X",
+                r13, cur_thread);
+    }
+    // Workaround: the SDK audio-worker thread has no KTHREAD in its PCR
+    // (r13+0x100 == 0). ec40 copies that field into audio_engine+0x12C, and the
+    // guest mixer thread (0x823EC8C8) treats 0 there as "stop" and exits
+    // immediately, so nothing ever mixes. Put a non-zero placeholder in the PCR
+    // for the duration of the callback, and leave audio_engine+0x12C non-zero
+    // after it returns (ec40 itself clears it at the end of the callback).
+    const uint32_t pcr = static_cast<uint32_t>(ctx.r13.u32);
+    const uint32_t obj_entry = static_cast<uint32_t>(ctx.r3.u32);
+    uint32_t saved_cur_thread = 0;
+    bool patched_pcr = false;
+    if (mcla::IsGuestPtr(pcr)) {
+        saved_cur_thread = mcla::ReadGuestBE32(pcr + 256);
+        if (saved_cur_thread == 0) {
+            mcla::WriteGuestBE32(pcr + 256, 1u);
+            patched_pcr = true;
+        }
+    }
+    if (mcla::IsGuestPtr(obj_entry)) mcla::WriteGuestBE32(obj_entry + 300, 1u);
     __imp__rex_sub_823ECA40(ctx, base);
+    if (mcla::IsGuestPtr(obj_entry)) mcla::WriteGuestBE32(obj_entry + 300, 1u);
+    if (patched_pcr) mcla::WriteGuestBE32(pcr + 256, saved_cur_thread);
     if (log) SDL_Log("[MCLA_AudioTrace] ec40 indirect=0x%08X",
                      static_cast<uint32_t>(ctx.last_indirect_target));
+}
+
+// The render-driver client callback entered by ec40 via slot 68 (0x823F58C8 ->
+// 0x823F6B78). It calls vtable slot 72 (render) and then slot 84 (with a status
+// pointer); logging the object, the resolved slots and the return value shows
+// whether the mixer ran and what it reported.
+extern "C" void __imp__rex_sub_823F6B78(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_823F6B78(PPCContext& ctx, uint8_t* base) {
+    static uint32_t n = 0;
+    const bool log = (++n <= 4 || (n % 1000) == 0);
+    uint32_t obj = 0, vt = 0, s72 = 0, s84 = 0, cb = 0, cbarg = 0;
+    if (log) {
+        obj = static_cast<uint32_t>(ctx.r3.u32);
+        if (mcla::IsGuestPtr(obj)) {
+            vt = mcla::ReadGuestBE32(obj);
+            cb = mcla::ReadGuestBE32(obj + 44);
+            cbarg = mcla::ReadGuestBE32(obj + 48);
+            if (mcla::IsGuestPtr(vt)) {
+                s72 = mcla::ReadGuestBE32(vt + 72);
+                s84 = mcla::ReadGuestBE32(vt + 84);
+            }
+        }
+    }
+    __imp__rex_sub_823F6B78(ctx, base);
+    if (log) {
+        SDL_Log("[MCLA_AudioTrace] 6B78 #%u obj=0x%08X vt=0x%08X s72=0x%08X s84=0x%08X cb=0x%08X arg=0x%08X ret=0x%08X",
+                n, obj, vt, s72, s84, cb, cbarg, static_cast<uint32_t>(ctx.r3.u32));
+    }
 }
 
 extern "C" void MclaTraceIndirect(uint32_t target) {
@@ -176,11 +241,50 @@ extern "C" void Func_823F6EF8(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823EC8C8(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823EC8C8(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    if (++n <= 3 || (n % 1000) == 0) {
+    const bool log = (++n <= 3);
+    if (log) {
+        // 0x828CD9BC holds the audio-engine object pointer (see the mixer
+        // prologue: lwz r11,-9796(r31) with r31=0x828D0000).
+        uint32_t obj = 0, f300 = 0, f304 = 0;
+        if (mcla::IsGuestPtr(0x828CD9BC)) obj = mcla::ReadGuestBE32(0x828CD9BC);
+        if (mcla::IsGuestPtr(obj)) {
+            f300 = mcla::ReadGuestBE32(obj + 300);
+            f304 = mcla::ReadGuestBE32(obj + 304);
+        }
         const int rc = setpriority(PRIO_PROCESS, 0, -5);
-        SDL_Log("[MCLA_AudioTrace] mixer thread entered #%u setpriority rc=%d", n, rc);
+        const uint32_t evA = 0x828CD9AC, evB = 0x828CD99C;
+        const uint32_t evA_type = mcla::ReadGuestU8(evA);
+        const uint32_t evA_sig = mcla::ReadGuestBE32(evA + 4);
+        const uint32_t evB_type = mcla::ReadGuestU8(evB);
+        const uint32_t evB_sig = mcla::ReadGuestBE32(evB + 4);
+        SDL_Log("[MCLA_AudioTrace] mixer thread entered #%u obj=0x%08X f300=0x%08X f304=0x%08X evA(t=%u sig=%u) evB(t=%u sig=%u) rc=%d",
+                n, obj, f300, f304, evA_type, evA_sig, evB_type, evB_sig, rc);
+        // The audio-engine "running" field is 0 at thread start; the loop exits
+        // on its first check unless it is non-zero.
+        if (mcla::IsGuestPtr(obj)) mcla::WriteGuestBE32(obj + 300, 1u);
     }
     __imp__rex_sub_823EC8C8(ctx, base);
+    SDL_Log("[MCLA_AudioTrace] mixer thread EXITED #%u ret=0x%08X",
+            n, static_cast<uint32_t>(ctx.r3.u32));
+}
+
+// The mixer body: walks the voice list at [obj+124] (stride 44, count at
+// [obj+128]). Logging the count shows whether the mixer sees any voices.
+extern "C" void __imp__rex_sub_823EC160(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_823EC160(PPCContext& ctx, uint8_t* base) {
+    static uint32_t n = 0;
+    const bool log = (++n <= 4 || (n % 1000) == 0);
+    if (log) {
+        const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
+        uint32_t voices = 0, list = 0;
+        if (mcla::IsGuestPtr(obj)) {
+            voices = mcla::ReadGuestU8(obj + 128);
+            list = mcla::ReadGuestBE32(obj + 124);
+        }
+        SDL_Log("[MCLA_AudioTrace] EC160 #%u obj=0x%08X voices=%u list=0x%08X",
+                n, obj, voices, list);
+    }
+    __imp__rex_sub_823EC160(ctx, base);
 }
 
 // The XMA context helper called by voice_enable (0x823FB5B8 -> 0x823EDF00).
@@ -388,10 +492,11 @@ bool Hook_EnablePMSave(rex::ppc::Register& r3, rex::ppc::Register& r4) {
 }
 
 bool Hook_EnablePMTeste(rex::ppc::Register& r3, rex::ppc::Register& r4) {
+    // Same call-site shape as Hook_EnablePMSave (a pause-menu item registration).
+    // Setting the output flag and skipping the guest block re-enables the entry.
     (void)r3;
-    (void)r4;
-    LogStubOnce("Hook_EnablePMTeste");
-    return false;
+    r4.u64 = 1;
+    return true;
 }
 
 bool Hook_FlashCommandLog(rex::ppc::Register& r5) {
@@ -595,9 +700,24 @@ bool Hook_RmrUploadFile(rex::ppc::Register& r1, rex::ppc::Register& r3, rex::ppc
 }
 
 bool Hook_StringTableLanguage(rex::ppc::Register& r3, rex::ppc::Register& r4) {
-    (void)r3;
-    (void)r4;
-    LogStubOnce("Hook_StringTableLanguage");
+    // 0x82218A38: string table constructor — r3 = table, r4 = language id.
+    // Map the launcher's Language setting onto the Xbox 360 XC_LANGUAGE codes
+    // the table expects (1 English, 2 Japanese, 3 German, 4 French, 5 Spanish,
+    // 8 Traditional Chinese, 10 Simplified Chinese).
+    static const uint32_t kXcLanguage[] = {1, 5, 4, 3, 2, 10};  // matches mcla::Language
+    const uint32_t observed = static_cast<uint32_t>(r4.u32);
+    const int lang = static_cast<int>(mcla::GetConfig().language);
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        SDL_Log("[MCLA_Hooks] StringTableLanguage: r3=0x%08X r4=%u (launcher language=%d)",
+                static_cast<uint32_t>(r3.u32), observed, lang);
+    }
+    // Only touch r4 when it already looks like an XC_LANGUAGE value (1..16);
+    // otherwise the second argument means something else at this call site.
+    if (lang >= 0 && lang < 6 && observed >= 1 && observed <= 16) {
+        r4.u64 = kXcLanguage[lang];
+    }
     return false;
 }
 
@@ -717,11 +837,19 @@ bool Patch_AspectRatio_822E5E68(rex::ppc::Register& f12, rex::ppc::Register& f30
 }
 
 bool Patch_BypassContentCheck(rex::ppc::Register& r3, rex::ppc::Register& r4, rex::ppc::Register& r5) {
-    (void)r3;
-    (void)r4;
-    (void)r5;
-    LogStubOnce("Patch_BypassContentCheck");
-    return false;
+    // 0x823882B8: entitlement bit test. r3 = object (word 0 = mask of owned
+    // bits), r4 = requested bit, r5 = byte flag picking the comparison form.
+    // The guest block returns `(owned & requested) == requested` in r3;
+    // answering "present" here makes the caller take the licensed path.
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        const uint32_t owned = mcla::IsGuestPtr(r3.u32) ? mcla::ReadGuestBE32(r3.u32) : 0;
+        SDL_Log("[MCLA_Hooks] Patch_BypassContentCheck: owned=0x%08X r4=0x%08X r5=0x%08X",
+                owned, static_cast<uint32_t>(r4.u32), static_cast<uint32_t>(r5.u32));
+    }
+    r3.u64 = 1;
+    return true;
 }
 
 bool Patch_DebugCamGate() {
@@ -766,7 +894,16 @@ bool Patch_FenceSpinThrottle() {
     // unconstrained busy-wait that burns ~40% of the render thread. Yield instead of
     // spinning: returning true jumps to 0x82412FD8, bypassing the 32 NOPs. This frees
     // CPU so the game thread isn't starved (the slow-motion culprit).
-    std::this_thread::yield();
+    // Yielding alone is not enough on Android: sched_yield() returns immediately when
+    // no other task is runnable on the core, so the fetch stays hot at ~100% CPU.
+    // Yield a handful of times to keep fence latency low, then sleep briefly.
+    static thread_local uint32_t spins = 0;
+    if (++spins <= 32) {
+        std::this_thread::yield();
+    } else {
+        spins = 0;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
     return true;
 }
 
@@ -1488,8 +1625,35 @@ void MCLAAmbientDensityTuning(rex::ppc::Register& r3) {
 }
 
 // Diagnostic: dump the bank manager/message and the bank slot so the actual
-// bank name/path behind BankError/BankOpened is visible. The slot is guest
-// memory; r4 in BankError is a host pointer to the formatted message.
+// bank name/path behind BankError/BankOpened is visible. Both the slot and the
+// error stack buffer (r4 / r1+96 around 0x704E....) are guest addresses below
+// 0x82000000, so read them through membase rather than IsGuestPtr.
+static void LogGuestString(uint32_t addr, const char* tag, uint32_t maxlen = 96) {
+    if (addr == 0) return;
+    auto base = mcla::GetMembase();
+    if (!base) return;
+    const uint8_t* p = base + addr;
+    char buf[97];
+    uint32_t i = 0;
+    for (; i < maxlen; i++) {
+        uint8_t c = p[i];
+        if (c == 0) break;
+        buf[i] = (c >= 0x20 && c < 0x7F) ? static_cast<char>(c) : '.';
+    }
+    buf[i] = 0;
+    SDL_Log("[MCLA_AudioTrace] %s str@0x%08X len=%u \"%s\"", tag, addr, i, buf);
+}
+
+static uint16_t BankIdFromSlot(uint64_t slot) {
+    uint32_t a = static_cast<uint32_t>(slot);
+    return mcla::IsGuestPtr(a) ? mcla::ReadGuestBE16(a + 0x42) : 0;
+}
+
+static uint32_t BankHandleFromSlot(uint64_t slot) {
+    uint32_t a = static_cast<uint32_t>(slot);
+    return mcla::IsGuestPtr(a) ? mcla::ReadGuestBE32(a + 0x30) : 0;
+}
+
 static void LogPtrDump(uint64_t addr, const char* tag, uint32_t len = 0x100) {
     if (addr == 0) return;
     SDL_Log("[MCLA_AudioTrace] %s base=0x%08llX len=0x%X", tag,
@@ -1524,19 +1688,67 @@ static void LogAudioRegs(const char* tag) {
             static_cast<unsigned long long>(ctx->r8.u64));
 }
 
+// Result of the KeWaitForMultipleObjects in the guest audio callback
+// (rex_sub_823ECA40, 0x823ECAE4). r29 = (ret == 1); when r29 != 0 the render
+// callback at slot 68 is skipped, so this shows whether the mixer is being
+// told to stop instead of rendering.
+void MCLA_Audio_WaitResult(rex::ppc::Register& r3, rex::ppc::Register& r29) {
+    static uint32_t n = 0;
+    if (++n <= 12 || n % 200 == 0) {
+        SDL_Log("[MCLA_AudioTrace] ec40 wait ret=0x%08X r29=%u",
+                static_cast<uint32_t>(r3.u32),
+                static_cast<uint32_t>(r29.u32));
+    }
+}
+
+// Result of the mixer thread's KeWaitForSingleObject (rex_sub_823EC8C8,
+// 0x823EC908 on event A). Logs the wait result and the loop rate.
+void MCLA_Audio_MixerWait(rex::ppc::Register& r3, rex::ppc::Register& r29) {
+    static uint32_t n = 0;
+    static auto last = std::chrono::steady_clock::now();
+    ++n;
+    static uint32_t first_ret = static_cast<uint32_t>(r3.u32);
+    if (n == 1) first_ret = static_cast<uint32_t>(r3.u32);
+    if (n <= 4 || n % 500 == 0) {
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+        last = now;
+        SDL_Log("[MCLA_AudioTrace] mixer wait #%u ret=0x%08X ev=0x%08X rate=%.1f/s",
+                n, static_cast<uint32_t>(r3.u32), static_cast<uint32_t>(r29.u32),
+                n <= 4 ? 0.0 : 500.0 * 1000.0 / ms);
+    }
+    (void)first_ret;
+}
+
 void MCLA_Audio_BankError(rex::ppc::Register& r4, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 5 || n % 50 == 0) {
+    if (++n <= 8 || n % 50 == 0) {
         LogAudioRegs("BankError");
-        LogPtrDump(r4.u64, "BankError r4");
+        SDL_Log("[MCLA_AudioTrace] BankError id=%u slot_handle=0x%08X",
+                BankIdFromSlot(r31.u64), BankHandleFromSlot(r31.u64));
+        LogGuestString(static_cast<uint32_t>(r4.u32), "BankError r4(before)");
         LogPtrDump(r31.u64, "BankError slot");
+    }
+}
+
+// Called at 0x821461F8, after the 0x82130000 formatter has written the
+// "Sfx/<BANK>" path into the guest stack buffer at r1+96.
+void MCLA_Audio_BankErrorPost(rex::ppc::Register& r1, rex::ppc::Register& r31) {
+    static uint32_t n = 0;
+    if (++n <= 8 || n % 50 == 0) {
+        SDL_Log("[MCLA_AudioTrace] BankErrorPost id=%u slot_handle=0x%08X buf=0x%08X",
+                BankIdFromSlot(r31.u64), BankHandleFromSlot(r31.u64),
+                static_cast<uint32_t>(r1.u32 + 96));
+        LogGuestString(static_cast<uint32_t>(r1.u32 + 96), "BankError path");
     }
 }
 
 void MCLA_Audio_BankOpened(rex::ppc::Register& r3, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 5 || n % 50 == 0) {
+    if (++n <= 8 || n % 50 == 0) {
         LogAudioRegs("BankOpened");
+        SDL_Log("[MCLA_AudioTrace] BankOpened id=%u handle=0x%08llX",
+                BankIdFromSlot(r31.u64), static_cast<unsigned long long>(r3.u64));
         LogPtrDump(r31.u64, "BankOpened slot");
     }
 }
@@ -2002,21 +2214,34 @@ void Patch_ArchiveList(rex::ppc::Register& r1) {
         if (!c) break;
         list[i] = c;
     }
-    static const char kMod[] = ";game:/xarchive_mods.rpf";
+    std::string result(list);
+    auto append = [&](const std::string& entry) {
+        if (result.find(entry.substr(1)) != std::string::npos) return;
+        size_t len = result.size();
+        if (len + entry.size() + 1 > 512) return;
+        for (size_t i = 0; i <= entry.size(); ++i) {
+            mcla::WriteGuestU8(addr + len + i, static_cast<uint8_t>(entry[i]));
+        }
+        result += entry;
+    };
+    auto dir = std::filesystem::path(g_mods_archive_path).parent_path();
+
     // The base XEX already carries its full archive list (audlo/cache on this
     // install). Only append the mods archive when it is actually present; a
     // missing mods file made the guest open it, fail with
     // STATUS_OBJECT_NAME_NOT_FOUND, and fall into the dirty-disc UI.
     if (!g_mods_archive_path.empty() && std::filesystem::exists(g_mods_archive_path)) {
-        size_t len = 0;
-        while (len < 512 && list[len]) ++len;
-        if (len + sizeof(kMod) <= 512) {
-            for (size_t i = 0; i < sizeof(kMod); ++i) {
-                mcla::WriteGuestU8(addr + len + i, static_cast<uint8_t>(kMod[i]));
-            }
-        }
+        append(";game:/xarchive_mods.rpf");
     }
-    SDL_Log("[MCLA_AudioTrace] archive_list=\"%s\"", list);
+
+    // The dump also carries xarchive_audio.rpf / xarchive_music.rpf, but the
+    // XEX's built-in list only names audlo/cache. Bank loads fail with handle
+    // -1 (e.g. "$/audio/X360/sfx/AMBIENCE_STREAM\AMB_SANTA_MONICA_CITY")
+    // while those archives are not mounted, so mount them when present.
+    for (const char* arch : {"xarchive_audio.rpf", "xarchive_music.rpf"}) {
+        if (std::filesystem::exists(dir / arch)) append(std::string(";game:/") + arch);
+    }
+    SDL_Log("[MCLA_AudioTrace] archive_list=\"%s\"", result.c_str());
 }
 
 void Patch_BypassVehicleDLC(rex::ppc::Register& r30) {

@@ -62,10 +62,17 @@
 // ============================================
 
 // Ke functions - DECLARE_REX_FUNC(__imp__KeXxx) creates both __imp__KeXxx and ____imp__KeXxx
-DEFINE_STUB_2(KeDelayExecutionThread, __imp__KeDelayExecutionThread)
-DEFINE_STUB_2(KeSetEvent, __imp__KeSetEvent)
-DEFINE_STUB_2(KeWaitForSingleObject, __imp__KeWaitForSingleObject)
-DEFINE_STUB_2(KeWaitForMultipleObjects, __imp__KeWaitForMultipleObjects)
+// NOTE: these used to be no-op stubs; that shadowed the real xboxkrnl exports in
+// librexruntime.so for every recompiled guest call in this library. With
+// KeSetEvent/KeWaitForSingleObject/KeWaitForMultipleObjects doing nothing the
+// audio worker <-> mixer event handshake collapsed: the mixer spun at ~1500 Hz
+// instead of 187.5 Hz, most submitted frames were all-zero and the surviving
+// ones jumped at the 256-sample boundaries (audible crackle/clipping).
+// The SDK implements all four; keep them unresolved here so the real ones win.
+// DEFINE_STUB_2(KeDelayExecutionThread, __imp__KeDelayExecutionThread)
+// DEFINE_STUB_2(KeSetEvent, __imp__KeSetEvent)
+// DEFINE_STUB_2(KeWaitForSingleObject, __imp__KeWaitForSingleObject)
+// DEFINE_STUB_2(KeWaitForMultipleObjects, __imp__KeWaitForMultipleObjects)
 
 // ============================================
 // Device/FS functions
