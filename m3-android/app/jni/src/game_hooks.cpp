@@ -130,7 +130,6 @@ MCLA_TIMED_WRAPPER(rex_sub_82131790)
 MCLA_TIMED_WRAPPER(rex_sub_82131508)
 MCLA_TIMED_WRAPPER(rex_sub_82305D00)
 MCLA_TIMED_WRAPPER(rex_sub_823057E8)
-MCLA_TIMED_WRAPPER(rex_sub_821C90C0)
 MCLA_TIMED_WRAPPER(rex_sub_822A39C8)
 MCLA_TIMED_WRAPPER(rex_sub_821CE490)
 MCLA_TIMED_WRAPPER(rex_sub_8260EBB8)
@@ -140,6 +139,26 @@ MCLA_TIMED_WRAPPER(rex_sub_82322C78)
 MCLA_TIMED_WRAPPER(rex_sub_82313F38)
 MCLA_TIMED_WRAPPER(rex_sub_823078D8)
 MCLA_TIMED_WRAPPER(rex_sub_82135DB8)
+
+extern "C" void __imp__rex_sub_821C90C0(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_821C90C0(PPCContext& ctx, uint8_t* base) {
+    static uint32_t n = 0, cnt = 0, logged = 0;
+    static double sum = 0, mx = 0;
+    static auto last = std::chrono::steady_clock::now();
+    ++n;
+    const uint32_t handle = static_cast<uint32_t>(ctx.r3.u32);
+    const auto t0 = std::chrono::steady_clock::now();
+    __imp__rex_sub_821C90C0(ctx, base);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    sum += ms; if (ms > mx) mx = ms; ++cnt;
+    if (ms > 50.0 && logged < 40) { ++logged; SDL_Log("[MCLA_LongWait] 90C0 #%u handle=0x%08X ms=%.1f", n, handle, ms); }
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
+        SDL_Log("[MCLA_TickProf] 90C0 calls=%u avg=%.1f max=%.1f", cnt, sum / cnt, mx);
+        sum = 0; mx = 0; cnt = 0; last = now;
+    }
+}
+
 MCLA_TIMED_WRAPPER(rex_sub_822A39C0)
 MCLA_TIMED_WRAPPER(rex_sub_823788C8)
 MCLA_TIMED_WRAPPER(rex_sub_82322FA8)
