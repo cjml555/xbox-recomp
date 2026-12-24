@@ -100,7 +100,64 @@ static void ArmVoiceFlagWatch(uint32_t guest_address, const char* from) {
     }
 }
 
+// Inclusive per-second timing of the frame tick chain (821BD7C0 -> 82131790 ->
+// 82131508 -> 82305D00 -> 823057E8 -> 821C90C0) to see which call eats the
+// ~590 ms per guest frame.
+#define MCLA_TIMED_WRAPPER(fn)                                                        \
+    extern "C" void __imp__##fn(PPCContext& ctx, uint8_t* base);                      \
+    extern "C" void fn(PPCContext& ctx, uint8_t* base) {                              \
+        static double sum_ms = 0.0, max_ms = 0.0;                                     \
+        static uint32_t calls = 0;                                                    \
+        static auto last = std::chrono::steady_clock::now();                          \
+        const auto t0 = std::chrono::steady_clock::now();                             \
+        __imp__##fn(ctx, base);                                                       \
+        const double ms =                                                             \
+            std::chrono::duration<double, std::milli>(                                \
+                std::chrono::steady_clock::now() - t0).count();                       \
+        sum_ms += ms;                                                                 \
+        if (ms > max_ms) max_ms = ms;                                                 \
+        ++calls;                                                                      \
+        const auto now = std::chrono::steady_clock::now();                            \
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) { \
+            SDL_Log("[MCLA_TickProf] %s calls=%u avg=%.1f ms max=%.1f ms", #fn,       \
+                    calls, sum_ms / calls, max_ms);                                   \
+            sum_ms = 0.0; max_ms = 0.0; calls = 0; last = now;                        \
+        }                                                                             \
+    }
+
+MCLA_TIMED_WRAPPER(rex_sub_821BD7C0)
+MCLA_TIMED_WRAPPER(rex_sub_82131790)
+MCLA_TIMED_WRAPPER(rex_sub_82131508)
+MCLA_TIMED_WRAPPER(rex_sub_82305D00)
+MCLA_TIMED_WRAPPER(rex_sub_823057E8)
+MCLA_TIMED_WRAPPER(rex_sub_821C90C0)
+MCLA_TIMED_WRAPPER(rex_sub_822A39C8)
+MCLA_TIMED_WRAPPER(rex_sub_821CE490)
+
 namespace mcla {
+
+// Trace the frame-tick wait: 0x82135DC0 wraps NtWaitForSingleObjectEx(handle,
+// 1, alertable, timeout) and was where the game's main thread sat for ~590 ms
+// per frame. Log the handle, the alertable flag, the guest return address and
+// the result so the object and its (missing) signaler can be identified.
+extern "C" void __imp__rex_sub_82135DC0(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_82135DC0(PPCContext& ctx, uint8_t* base) {
+    static uint32_t n = 0;
+    const uint32_t call_no = ++n;
+    const bool log = (call_no <= 40 || (call_no % 200) == 0);
+    if (log) {
+        SDL_Log("[MCLA_WaitTrace] 35DC0 #%u handle=0x%08X alertable=%u lr=0x%08X r6=0x%08X",
+                call_no, static_cast<uint32_t>(ctx.r3.u32),
+                static_cast<unsigned>(ctx.r5.u32 & 0xFF),
+                static_cast<uint32_t>(ctx.lr),
+                static_cast<uint32_t>(ctx.r6.u32));
+    }
+    __imp__rex_sub_82135DC0(ctx, base);
+    if (log) {
+        SDL_Log("[MCLA_WaitTrace] 35DC0 #%u -> ret=0x%08X", call_no,
+                static_cast<uint32_t>(ctx.r3.u32));
+    }
+}
 
 // Log only the indirect call target from the XAudio callback body. No guest
 // memory is dereferenced here.
