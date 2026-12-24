@@ -706,10 +706,13 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         g_frame_count++;
         mcla::GetMenus().SetFPS(g_fps);
 
-        // Block until the presenter composites the frame onto the surface.
+        // Present the UI layer only when the presenter asks for it (menus/HUD
+        // changes). Forcing a paint every iteration made the UI thread take
+        // painting ownership from the guest output thread constantly, so both
+        // threads serialized on the swapchain and produced ~350 ms stalls.
         if (g_presenter) {
             const auto paint_start = std::chrono::high_resolution_clock::now();
-            g_presenter->PaintFromUIThread(/*block_until_presented=*/true);
+            g_presenter->PaintFromUIThread(/*force_paint=*/false);
             const auto paint_end = std::chrono::high_resolution_clock::now();
             g_paint_ms_window.push_back(
                 std::chrono::duration<float, std::milli>(paint_end - paint_start).count());
