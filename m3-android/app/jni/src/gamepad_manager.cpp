@@ -192,8 +192,8 @@ void GamepadManager::ClearState() {
     m_current_state.right_y = 0.0f;
     m_current_state.left_trigger = 0.0f;
     m_current_state.right_trigger = 0.0f;
-    m_current_state.dpad_x = 0;
-    m_current_state.dpad_y = 0;
+    // dpad_x/dpad_y are latched by SetZoneButton like the buttons; clearing
+    // them here wiped the D-pad state right after every press.
     m_current_state.type = GamepadType::Unknown;
     m_current_state.connected = false;
 }
@@ -217,7 +217,10 @@ void GamepadManager::ClearButtons() {
 }
 
 static bool IsLatchZone(VirtualZone z) {
-    return z >= VirtualZone::A && z <= VirtualZone::Menu;
+    // A..Menu plus the D-pad arms: every button/direction latches until the
+    // pointer lifts, then stays down for kMinPressMs (the guest polls at only a
+    // few Hz, so a plain 300 ms tap on a non-latched D-pad could be missed).
+    return z >= VirtualZone::A && z <= VirtualZone::DPadRight;
 }
 
 // Map a virtual zone to its persistent button flag and set it on/off. Returns
@@ -233,6 +236,10 @@ static bool SetZoneButton(GamepadState& s, VirtualZone z, bool on) {
     case VirtualZone::Guide:   s.guide = on; return true;
     case VirtualZone::View:    s.back = on; return true;
     case VirtualZone::Menu:    s.start = on; return true;
+    case VirtualZone::DPadUp:    s.dpad_y = on ?  1 : 0; return true;
+    case VirtualZone::DPadDown:  s.dpad_y = on ? -1 : 0; return true;
+    case VirtualZone::DPadLeft:  s.dpad_x = on ? -1 : 0; return true;
+    case VirtualZone::DPadRight: s.dpad_x = on ?  1 : 0; return true;
     case VirtualZone::LT:      s.left_trigger  = on ? 1.0f : 0.0f; return true;
     case VirtualZone::RT:      s.right_trigger = on ? 1.0f : 0.0f; return true;
     default: return false;
@@ -444,8 +451,8 @@ static uint16_t ZoneVirtualKey(VirtualZone z) {
         case VirtualZone::Y: return 0x5803;
         case VirtualZone::RB: return 0x5804;
         case VirtualZone::LB: return 0x5805;
-        case VirtualZone::RT: return 0x5806;
-        case VirtualZone::LT: return 0x5807;
+        case VirtualZone::LT: return 0x5806;
+        case VirtualZone::RT: return 0x5807;
         case VirtualZone::DPadUp: return 0x5808;
         case VirtualZone::DPadDown: return 0x5809;
         case VirtualZone::DPadLeft: return 0x580A;
@@ -472,9 +479,9 @@ bool GamepadManager::PopKey(PendingKey& out) {
 void GamepadManager::UpdateVirtualState() {
     const VirtualPadLayout L = GetLayout();
 
-    // Reset directional inputs each frame
-    m_current_state.dpad_x = 0;
-    m_current_state.dpad_y = 0;
+    // D-pad directions are latched by SetZoneButton (FeedTouch/FlushExpiredReleases)
+    // so that a short tap survives the guest's slow input polling; do not reset
+    // them here.
 
     for (const auto& t : m_touches) {
         if (t.pointer_id < 0 || !t.down) continue;
@@ -516,10 +523,6 @@ void GamepadManager::UpdateVirtualState() {
         case VirtualZone::Guide:   m_current_state.guide = true; break;
         case VirtualZone::View:    m_current_state.back = true; break;
         case VirtualZone::Menu:    m_current_state.start = true; break;
-        case VirtualZone::DPadUp:      m_current_state.dpad_y =  1; break;
-        case VirtualZone::DPadDown:    m_current_state.dpad_y = -1; break;
-        case VirtualZone::DPadLeft:    m_current_state.dpad_x = -1; break;
-        case VirtualZone::DPadRight:   m_current_state.dpad_x =  1; break;
         default: break;
         }
     }
