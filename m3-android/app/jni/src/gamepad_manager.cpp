@@ -433,18 +433,26 @@ VirtualZone GamepadManager::HitTestVirtual(float sx, float sy) const {
 }
 
 static uint16_t ZoneVirtualKey(VirtualZone z) {
+    // XInput virtual-key codes (VK_PAD_*): A..Y = 0x5800..0x5803,
+    // RSHOULDER 0x5804, LSHOULDER 0x5805, triggers 0x5806/0x5807,
+    // D-pad 0x5808..0x580B, START 0x580C, BACK 0x580D, thumbs 0x580E/0x580F,
+    // GUIDE 0x5810.
     switch (z) {
         case VirtualZone::A: return 0x5800;
         case VirtualZone::B: return 0x5801;
         case VirtualZone::X: return 0x5802;
         case VirtualZone::Y: return 0x5803;
-        case VirtualZone::Menu: return 0x5814;
-        case VirtualZone::View: return 0x5815;
-        case VirtualZone::Guide: return 0x5805;
-        case VirtualZone::DPadUp: return 0x5810;
-        case VirtualZone::DPadDown: return 0x5811;
-        case VirtualZone::DPadLeft: return 0x5812;
-        case VirtualZone::DPadRight: return 0x5813;
+        case VirtualZone::RB: return 0x5804;
+        case VirtualZone::LB: return 0x5805;
+        case VirtualZone::RT: return 0x5806;
+        case VirtualZone::LT: return 0x5807;
+        case VirtualZone::DPadUp: return 0x5808;
+        case VirtualZone::DPadDown: return 0x5809;
+        case VirtualZone::DPadLeft: return 0x580A;
+        case VirtualZone::DPadRight: return 0x580B;
+        case VirtualZone::Menu: return 0x580C;
+        case VirtualZone::View: return 0x580D;
+        case VirtualZone::Guide: return 0x5810;
         default: return 0;
     }
 }
