@@ -30,6 +30,8 @@
 #include <android/log.h>
 #include <atomic>
 #include <dlfcn.h>
+#include <cstdio>
+#include <sys/system_properties.h>
 
 #define LOG_TAG "MCLA_JNI_AUDIO"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -198,24 +200,72 @@ class AAudioDriver final : public rex::audio::AudioDriver {
     rex::audio::conversion::sequential_6_BE_to_interleaved_2_LE(
         out, input_frame, kChannelSamples, rex::audio::StereoFold{}, 1.0f);
 
+    // Diagnostics: per-frame peaks with the byte order handled correctly, and
+    // how many output samples the fold clamped (|v| >= 0.999).
+    float frame_guest_peak = 0.0f;
+    size_t frame_clamped = 0;
+    for (int i = 0; i < 6 * kChannelSamples; ++i) {
+      float v = rex::byte_swap(input_frame[i]);
+      if (v < 0) v = -v;
+      if (v > frame_guest_peak) frame_guest_peak = v;
+    }
+    float frame_out_peak = 0.0f;
+    for (int i = 0; i < 2 * kChannelSamples; ++i) {
+      float v = out[i];
+      if (v < 0) v = -v;
+      if (v > frame_out_peak) frame_out_peak = v;
+      if (v >= 0.999f) ++frame_clamped;
+    }
+    MaybeDumpFrame(out, input_frame);
+
     {
       std::lock_guard lock(mutex_);
       ++submitted_frames_;
       queued_.push_back(out);
+      if (frame_guest_peak > win_guest_peak_) win_guest_peak_ = frame_guest_peak;
+      if (frame_out_peak > win_out_peak_) win_out_peak_ = frame_out_peak;
+      win_clamped_ += frame_clamped;
       if (submitted_frames_ == 1 || submitted_frames_ % 960 == 0) {
-        float src_peak = 0.0f, dst_peak = 0.0f;
-        for (int i = 0; i < 6 * kChannelSamples; ++i) {
-          float v = input_frame[i]; if (v < 0) v = -v; if (v > src_peak) src_peak = v;
-        }
-        for (int i = 0; i < 2 * kChannelSamples; ++i) {
-          float v = out[i]; if (v < 0) v = -v; if (v > dst_peak) dst_peak = v;
-        }
-        LOGI("[aaudio] SubmitFrame #%u (queued=%zu) src_peak=%.4f dst_peak=%.4f",
-             submitted_frames_, queued_.size(), src_peak, dst_peak);
+        LOGI("[aaudio] stats frames=%u guest_peak=%.4f out_peak=%.4f clamped=%zu queued=%zu",
+             submitted_frames_, win_guest_peak_, win_out_peak_, win_clamped_, queued_.size());
+        win_guest_peak_ = 0.0f;
+        win_out_peak_ = 0.0f;
+        win_clamped_ = 0;
       }
     }
     // NOTE: semaphore Release is done in DataCallback per consumed frame, exactly
     // like the SDL driver. SubmitFrame must NOT release it.
+  }
+
+  void MaybeDumpFrame(const float* out, const float* guest_in) {
+    if (!dump_checked_) {
+      dump_checked_ = true;
+      char v[PROP_VALUE_MAX] = {0};
+      __system_property_get("debug.mcla.audio_dump", v);
+      if (v[0] == '1') {
+        dump_file_ = fopen("/data/user/0/com.mcla.recomp/files/audio_dump.raw", "wb");
+        if (dump_file_) LOGI("[aaudio] dumping output to audio_dump.raw");
+        else LOGE("[aaudio] dump fopen failed");
+        guest_file_ = fopen("/data/user/0/com.mcla.recomp/files/audio_dump_guest.raw", "wb");
+        if (guest_file_) LOGI("[aaudio] dumping guest frames to audio_dump_guest.raw");
+      }
+    }
+    if (dump_file_ && dump_bytes_ < 64u * 1024u * 1024u) {
+      const size_t n = fwrite(out, sizeof(float), 2 * kChannelSamples, dump_file_);
+      dump_bytes_ += n * sizeof(float);
+      if (dump_bytes_ >= 64u * 1024u * 1024u) {
+        fclose(dump_file_);
+        dump_file_ = nullptr;
+      }
+    }
+    if (guest_file_ && guest_bytes_ < 64u * 1024u * 1024u) {
+      const size_t n = fwrite(guest_in, sizeof(float), 6 * kChannelSamples, guest_file_);
+      guest_bytes_ += n * sizeof(float);
+      if (guest_bytes_ >= 64u * 1024u * 1024u) {
+        fclose(guest_file_);
+        guest_file_ = nullptr;
+      }
+    }
   }
 
   void Shutdown() {
@@ -258,11 +308,12 @@ class AAudioDriver final : public rex::audio::AudioDriver {
     }
     int32_t frames_left = num_frames;
     float peak = 0.0f;
+    size_t offset = self->front_offset_;
     while (frames_left > 0 && !self->queued_.empty()) {
       float* src = self->queued_.front();
-      self->queued_.pop_front();
-      const int32_t n = frames_left < kChannelSamples ? frames_left : kChannelSamples;
-      std::memcpy(dst, src, sizeof(float) * 2 * n);
+      const int32_t avail = kChannelSamples - static_cast<int32_t>(offset);
+      const int32_t n = frames_left < avail ? frames_left : avail;
+      std::memcpy(dst, src + 2 * offset, sizeof(float) * 2 * n);
       for (int i = 0; i < 2 * n; ++i) {
         float v = dst[i];
         if (v < 0) v = -v;
@@ -270,17 +321,24 @@ class AAudioDriver final : public rex::audio::AudioDriver {
       }
       dst += 2 * n;
       frames_left -= n;
-      self->unused_.push_back(src);
-      self->semaphore_->Release(1, nullptr);
-      ++self->callback_frames_;
+      offset += static_cast<size_t>(n);
+      if (offset >= static_cast<size_t>(kChannelSamples)) {
+        self->queued_.pop_front();
+        self->unused_.push_back(src);
+        self->semaphore_->Release(1, nullptr);
+        ++self->callback_frames_;
+        offset = 0;
+      }
     }
+    self->front_offset_ = offset;
     if (frames_left > 0) {
       std::memset(dst, 0, sizeof(float) * 2 * frames_left);
     }
     ++self->callback_calls_;
     if ((self->callback_calls_ % 50) == 1) {
-      LOGI("[aaudio] callback #%u frames=%u queued=%zu peak=%.4f", self->callback_calls_,
-           self->callback_frames_, self->queued_.size(), peak);
+      LOGI("[aaudio] callback #%llu frames=%llu queued=%zu peak=%.4f",
+           static_cast<unsigned long long>(self->callback_calls_),
+           static_cast<unsigned long long>(self->callback_frames_), self->queued_.size(), peak);
     }
     return kAaudioCallbackContinue;
   }
@@ -289,9 +347,18 @@ class AAudioDriver final : public rex::audio::AudioDriver {
   void* stream_ = nullptr;
   std::deque<float*> queued_;
   std::deque<float*> unused_;
+  size_t front_offset_ = 0;  // samples already consumed from queued_.front()
   uint32_t submitted_frames_ = 0;
   uint64_t callback_calls_ = 0;
   uint64_t callback_frames_ = 0;
+  FILE* dump_file_ = nullptr;
+  FILE* guest_file_ = nullptr;
+  bool dump_checked_ = false;
+  size_t dump_bytes_ = 0;
+  size_t guest_bytes_ = 0;
+  float win_guest_peak_ = 0.0f;
+  float win_out_peak_ = 0.0f;
+  size_t win_clamped_ = 0;
   std::atomic<bool> shutting_down_{false};
   std::mutex mutex_;
 };

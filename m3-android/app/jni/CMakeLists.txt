@@ -165,6 +165,8 @@ target_sources(mcla_main PRIVATE ${IMGUI_SOURCES})
 set(RUNTIME_LIB_DIR "${REXSDK_DIR}/out/android-arm64" CACHE PATH "Directory with prebuilt ReXGlue runtime libraries")
 
 # Fail early with actionable errors instead of producing a broken APK.
+# XEX_SOURCE must be defined before this check (it is the last input to verify).
+set(XEX_SOURCE "${REPO_ROOT}/m2-codegen/assets/default.xex" CACHE PATH "Path to the Xbox 360 XEX asset")
 set(_mcla_missing_inputs)
 foreach(_mcla_path
     "${REXSDK_DIR}/out/android-arm64/libSDL3.a"
@@ -280,7 +282,6 @@ endif()
 # Assets
 # =============================================================================
 # Copy XEX file to assets directory
-set(XEX_SOURCE "${REPO_ROOT}/m2-codegen/assets/default.xex" CACHE PATH "Path to the Xbox 360 XEX asset")
 set(XEX_DEST "${CMAKE_CURRENT_BINARY_DIR}/assets/default.xex")
 
 if(EXISTS "${XEX_SOURCE}")

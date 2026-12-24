@@ -950,6 +950,16 @@ void MenuSystem::RenderGraphicsMenu() {
             }
         }
 
+        static const int fps_options[] = {30, 60, 90, 120, 0};
+        static const char* fps_labels[] = {"30", "60", "90", "120", "Sin límite"};
+        int fps_idx = 3;
+        for (int i = 0; i < 5; ++i) {
+            if (fps_options[i] == GetConfig().target_fps) fps_idx = i;
+        }
+        if (ImGui::Combo("Límite de FPS", &fps_idx, fps_labels, 5)) {
+            GetConfig().target_fps = fps_options[fps_idx];
+        }
+
         ImGui::Checkbox("VSync", &GetConfig().vsync);
         ImGui::Checkbox("Motion Blur", &GetConfig().motion_blur);
         ImGui::Checkbox("Impostor Shadows", &GetConfig().imposter_shadows);

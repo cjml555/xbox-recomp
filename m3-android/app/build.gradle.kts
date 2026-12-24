@@ -18,13 +18,16 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+        ndkVersion = "26.1.10909125"
         // Native library integration
         ndk {
             abiFilters.add("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
-                cppFlags.add("-std=c++2b")
+                // The C++ standard is owned by jni/CMakeLists.txt (CMAKE_CXX_STANDARD 23).
+                // Do not pass -std here: AGP would prepend it to every target and
+                // fight the CMake setting (C++20 vs C++23).
                 cppFlags.add("-fno-strict-aliasing")
                 cppFlags.add("-fPIC")
                 cppFlags.add("-O2")

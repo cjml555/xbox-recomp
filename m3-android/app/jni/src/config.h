@@ -70,6 +70,9 @@ struct Config {
     int resolution_width = 1280;
     int resolution_height = 720;
     bool vsync = true;
+    // Frame pace cap for the game loop; 0 = uncapped. 60 keeps heat and one-core
+    // saturation in check on phones while still feeling smooth.
+    int target_fps = 60;
     bool msaa_enabled = true;
     int msaa_samples = 4;
     bool motion_blur = true;
