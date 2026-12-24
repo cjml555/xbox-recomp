@@ -706,6 +706,29 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         g_frame_count++;
         mcla::GetMenus().SetFPS(g_fps);
 
+        // Unregister the UI drawers while the game is running with only the HUD:
+        // with no drawers registered do_paint stays false and the UI thread stops
+        // taking painting ownership from the guest output thread (test for the
+        // ~350 ms PaintFromUIThread stalls).
+        if (g_presenter) {
+            const auto menu_state = mcla::GetMenus().GetState();
+            const bool game_only = menu_state == mcla::MenuState::GameRunning ||
+                                   menu_state == mcla::MenuState::Hidden;
+            static bool drawers_off = false;
+            if (game_only != drawers_off) {
+                drawers_off = game_only;
+                if (game_only) {
+                    g_presenter->RemoveUIDrawerFromUIThread(&mcla::GetMenus());
+                    if (g_imgui_drawer) g_presenter->RemoveUIDrawerFromUIThread(g_imgui_drawer.get());
+                } else {
+                    g_presenter->AddUIDrawerFromUIThread(&mcla::GetMenus(), /*z_order=*/0);
+                    if (g_imgui_drawer) g_presenter->AddUIDrawerFromUIThread(g_imgui_drawer.get(), /*z_order=*/64);
+                }
+                LOGI("UI drawers %s (state=%d)", game_only ? "unregistered" : "registered",
+                     static_cast<int>(menu_state));
+            }
+        }
+
         // Present the UI layer only when the presenter asks for it (menus/HUD
         // changes). Forcing a paint every iteration made the UI thread take
         // painting ownership from the guest output thread constantly, so both
