@@ -236,6 +236,23 @@ class AAudioDriver final : public rex::audio::AudioDriver {
     }
     MaybeDumpFrame(out, input_frame);
 
+    // Zero-frame diagnostics: an all-zero guest frame shows up as a 5.3 ms gap
+    // in the music (audible crackle). Log the transitions and the guest pointer
+    // so the slot pattern (ping-pong) can be matched against the mixer.
+    {
+      const bool is_zero = (frame_guest_peak == 0.0f);
+      if (is_zero) ++zero_frames_;
+      if (is_zero != prev_zero_) {
+        if (is_zero) ++zero_runs_;
+        if (zero_runs_ <= 40 || (submitted_frames_ % 960) < 2) {
+          LOGI("[aaudio] zero-frame %s at #%u ptr=0x%08X peak=%.4f zeros=%u runs=%u",
+               is_zero ? "ENTER" : "EXIT", submitted_frames_ + 1, frame_ptr,
+               frame_guest_peak, zero_frames_, zero_runs_);
+        }
+        prev_zero_ = is_zero;
+      }
+    }
+
     {
       std::lock_guard lock(mutex_);
       ++submitted_frames_;
@@ -244,8 +261,9 @@ class AAudioDriver final : public rex::audio::AudioDriver {
       if (frame_out_peak > win_out_peak_) win_out_peak_ = frame_out_peak;
       win_clamped_ += frame_clamped;
       if (submitted_frames_ == 1 || submitted_frames_ % 960 == 0) {
-        LOGI("[aaudio] stats frames=%u guest_peak=%.4f out_peak=%.4f clamped=%zu queued=%zu",
-             submitted_frames_, win_guest_peak_, win_out_peak_, win_clamped_, queued_.size());
+        LOGI("[aaudio] stats frames=%u guest_peak=%.4f out_peak=%.4f clamped=%zu queued=%zu zeros=%u runs=%u",
+             submitted_frames_, win_guest_peak_, win_out_peak_, win_clamped_, queued_.size(),
+             zero_frames_, zero_runs_);
         win_guest_peak_ = 0.0f;
         win_out_peak_ = 0.0f;
         win_clamped_ = 0;
@@ -382,6 +400,9 @@ class AAudioDriver final : public rex::audio::AudioDriver {
   float win_guest_peak_ = 0.0f;
   float win_out_peak_ = 0.0f;
   size_t win_clamped_ = 0;
+  bool prev_zero_ = false;
+  uint32_t zero_frames_ = 0;
+  uint32_t zero_runs_ = 0;
   std::atomic<bool> shutting_down_{false};
   std::mutex mutex_;
 };

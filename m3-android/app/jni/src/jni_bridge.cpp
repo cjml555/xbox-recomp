@@ -114,6 +114,9 @@ static int g_frame_count = 0;
 // Per-frame time tracking for the MangoHUD-style frametime graph.
 static std::chrono::high_resolution_clock::time_point g_last_frame_time;
 static std::chrono::high_resolution_clock::time_point g_last_fps_time;
+// Per-frame timing buckets for the [perf] log (frame total and presenter paint).
+static std::vector<float> g_frame_ms_window;
+static std::vector<float> g_paint_ms_window;
 
 static JNIEnv* g_jni_env = nullptr;
 static JavaVM* g_jvm = nullptr;
@@ -668,6 +671,7 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
             float dt_ms = std::chrono::duration<float, std::milli>(dt).count();
             g_last_frame_time = now;
             mcla::GetMenus().AddFrametimeSample(dt_ms);
+            g_frame_ms_window.push_back(dt_ms);
         }
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_last_fps_time);
         if (elapsed.count() >= 1000) {
@@ -679,13 +683,36 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
             if (fps_log < 20) { ++fps_log;
                 LOGI("FPS: %.1f, frames=%d, game_running=%d", g_fps, frames_this_sec, g_running ? 1 : 0);
             }
+            // Frametime distribution (host loop) and presenter paint cost.
+            if (!g_frame_ms_window.empty()) {
+                auto stats = [](std::vector<float> v, float* p50, float* p95, float* mx) {
+                    std::sort(v.begin(), v.end());
+                    *p50 = v[v.size() / 2];
+                    *p95 = v[static_cast<size_t>(v.size() * 0.95)];
+                    *mx = v.back();
+                };
+                float p50 = 0, p95 = 0, mx = 0;
+                stats(g_frame_ms_window, &p50, &p95, &mx);
+                int slow25 = 0, slow50 = 0;
+                for (float x : g_frame_ms_window) { if (x > 25.f) ++slow25; if (x > 50.f) ++slow50; }
+                float pp50 = 0, pp95 = 0, pmx = 0;
+                if (!g_paint_ms_window.empty()) stats(g_paint_ms_window, &pp50, &pp95, &pmx);
+                LOGI("[perf] frame ms p50=%.1f p95=%.1f max=%.1f slow>25ms=%d slow>50ms=%d | paint p50=%.1f p95=%.1f max=%.1f (n=%zu)",
+                     p50, p95, mx, slow25, slow50, pp50, pp95, pmx, g_frame_ms_window.size());
+                g_frame_ms_window.clear();
+                g_paint_ms_window.clear();
+            }
         }
         g_frame_count++;
         mcla::GetMenus().SetFPS(g_fps);
 
         // Block until the presenter composites the frame onto the surface.
         if (g_presenter) {
+            const auto paint_start = std::chrono::high_resolution_clock::now();
             g_presenter->PaintFromUIThread(/*block_until_presented=*/true);
+            const auto paint_end = std::chrono::high_resolution_clock::now();
+            g_paint_ms_window.push_back(
+                std::chrono::duration<float, std::milli>(paint_end - paint_start).count());
         }
 
         // Frame-rate cap — PaintFromUIThread may return early if Vulkan swapchain
