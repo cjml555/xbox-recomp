@@ -963,6 +963,10 @@ void MenuSystem::RenderGraphicsMenu() {
         ImGui::Checkbox("VSync", &GetConfig().vsync);
         ImGui::Checkbox("Motion Blur", &GetConfig().motion_blur);
         ImGui::Checkbox("Impostor Shadows", &GetConfig().imposter_shadows);
+        ImGui::Checkbox("Desenfoque de fondo (DoF)", &GetConfig().dof_enabled);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Apagado quita el desenfoque por píxel del composite");
+        }
         ImGui::Checkbox("Rubber Banding", &GetConfig().rubber_banding);
 
         ImGui::SliderFloat("FOV Scale", &GetConfig().fov_scale, 0.5f, 2.0f);
@@ -1099,6 +1103,9 @@ void MenuSystem::RenderGraphicsQualityMenu() {
         ImGui::Checkbox("Motion Blur", &GetConfig().motion_blur);
         ImGui::Checkbox("Impostor Shadows", &GetConfig().imposter_shadows);
         ImGui::SliderFloat("FOV", &GetConfig().fov_scale, 0.5f, 1.5f);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Multiplica el campo de visión del jugador (1.00 = el del juego)");
+        }
     }
     ImGui::End();
 }

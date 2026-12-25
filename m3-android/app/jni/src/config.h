@@ -86,11 +86,19 @@ struct Config {
     int msaa_samples = 4;
     bool motion_blur = true;
     bool imposter_shadows = true;
+    // Desenfoque de campo (DoF). Apagado por defecto, como en LARecomp: el
+    // composite se lleva por delante el vector de círculo de confusión del
+    // objeto DoF (dofObj+0xF0) y la escena queda nítida sin tocar nada más.
+    bool dof_enabled = false;
     bool rubber_banding = true;
     // Distancia de dibujo del juego: escala del LOD de la ciudad y del tráfico
     // (1.0 = lo que trae el juego). Se escribe en el guest desde
     // Patch_ScaleTrafficLOD y ApplyDrawDistance (game_hooks.cpp).
     float draw_distance = 1.0f;
+    // Ajustes del host: cvars del SDK aplicados antes de abrir el renderer, en
+    // formato "nombre=valor". Permiten probar sin recompilar y son la base del
+    // menú Avanzado; los que no existan quedan anotados en el log.
+    std::vector<std::string> cvar_overrides;
     float fov_scale = 1.0f;
     float gamma = 1.0f;
 

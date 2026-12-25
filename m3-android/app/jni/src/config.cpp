@@ -32,8 +32,10 @@ bool Config::Save(const std::string& path) {
         j["msaa_samples"] = msaa_samples;
         j["motion_blur"] = motion_blur;
         j["imposter_shadows"] = imposter_shadows;
+        j["dof_enabled"] = dof_enabled;
         j["rubber_banding"] = rubber_banding;
         j["draw_distance"] = draw_distance;
+        j["cvar_overrides"] = cvar_overrides;
         j["fov_scale"] = fov_scale;
         j["gamma"] = gamma;
         
@@ -121,8 +123,15 @@ bool Config::Load(const std::string& path) {
         msaa_samples = j.value("msaa_samples", msaa_samples);
         motion_blur = j.value("motion_blur", motion_blur);
         imposter_shadows = j.value("imposter_shadows", imposter_shadows);
+        dof_enabled = j.value("dof_enabled", dof_enabled);
         rubber_banding = j.value("rubber_banding", rubber_banding);
         draw_distance = std::clamp(j.value("draw_distance", draw_distance), 0.25f, 3.0f);
+        cvar_overrides.clear();
+        if (j.contains("cvar_overrides") && j["cvar_overrides"].is_array()) {
+            for (const auto& e : j["cvar_overrides"]) {
+                if (e.is_string()) cvar_overrides.push_back(e.get<std::string>());
+            }
+        }
         fov_scale = j.value("fov_scale", fov_scale);
         gamma = j.value("gamma", gamma);
         
