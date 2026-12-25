@@ -183,7 +183,7 @@ void PublishGuestKeys(uint8_t* base) {
 // title/sign-in screens read the raw pad bits instead of a UI mapper.
 uint32_t HostMenuKeyBits() {
     uint32_t bits = 0;
-    const auto& k = GetGuestKeyLatch();
+    auto& k = GetGuestKeyLatch();
     std::lock_guard<std::mutex> lk(k.mutex);
     auto pressed = [&](uint16_t vk) { return k.held[vk] || k.tap[vk]; };
     if (pressed(kVkReturn)) bits |= kPadA;
@@ -1864,8 +1864,8 @@ void Hook_PadBitsFinalize(rex::ppc::Register& r31) {
     // is entered) to make taps visible even when the guest poll is slow.
     const uint32_t pad = r31.u32;
     if (pad != kGuestPadBase) return;  // player 0 only
-    if (!GetConfig().use_gamepad) return;
-    uint32_t host_bits = HostPadBits(GetGamepadManager().GetState());
+    if (!mcla::GetConfig().use_gamepad) return;
+    uint32_t host_bits = HostPadBits(mcla::GetGamepadManager().GetState());
     if (!g_game_entered.load(std::memory_order_relaxed)) {
         host_bits |= HostMenuKeyBits();
     }
