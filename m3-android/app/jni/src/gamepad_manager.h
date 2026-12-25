@@ -171,21 +171,36 @@ private:
     mutable std::mutex m_mutex;
     GamepadState m_current_state;
     bool m_initialized = false;
-    bool m_virtual_gamepad_visible = false;
+    // "The user wants the pad on screen" (set by the menu every frame). Whether
+    // it is *actually* drawn is IsVirtualGamepadVisible(), which also checks for
+    // a physical pad. Atomic because HitTestInternal() reads it from the input
+    // thread while the UI thread rewrites it every frame.
+    std::atomic<bool> m_virtual_gamepad_visible{false};
     // True while a physical gamepad owns the state. Used to clear its
     // buttons/triggers when it disappears so they cannot stick to the guest.
     // Cached SDL gamepad handle. SDL_GetGamepadFromID only returns handles for
     // gamepads that were opened with SDL_OpenGamepad, so the manager opens
     // and owns the first connected gamepad itself.
+    //
+    // m_gamepad is owned by m_sdl_mutex, not by m_mutex: Update() would
+    // otherwise hold the state lock while pumping SDL and opening devices,
+    // blocking the guest's XInputGetState and the pad drawing.
     SDL_Gamepad* m_gamepad = nullptr;
+    mutable std::mutex m_sdl_mutex;
 
     bool m_physical_active = false;
 
     std::array<VirtualTouch, 8> m_touches;
     // Button latches stay down after lift only until the guest polls at least
     // once (NotifyGuestPoll), with a hard cap for the case where it never
-    // polls. This keeps quick taps visible without 4 s of sticky controls.
-    static constexpr int64_t kMinPressMs = 250;
+    // polls. This keeps quick taps visible without sticky controls.
+    //
+    // The hold is derived from the guest's measured poll period (2-5 Hz in this
+    // title = 200-400 ms between samples): a fixed 250 ms was shorter than the
+    // gap between two polls, so a short tap could go down and up entirely
+    // between two samples and never be observed.
+    static constexpr int64_t kPressHoldFloorMs = 300;
+    static constexpr int64_t kPressHoldMaxMs = 1200;
     static constexpr int64_t kMaxLatchMs = 3000;
     static constexpr int64_t kReleaseAfterSeenMs = 80;
     static constexpr int64_t kPollRetryMs = 250;
@@ -195,6 +210,11 @@ private:
     std::array<bool, kZoneCount> m_latch_pending{};
     std::array<bool, kZoneCount> m_press_seen{};
     std::array<bool, kZoneCount> m_zone_pressed{};
+    // Period between guest polls, measured in NotifyGuestPoll (m_mutex).
+    int64_t m_guest_poll_ms = 0;
+    int64_t m_last_poll_ms = 0;
+    // How long a lifted button must stay latched. Caller holds m_mutex.
+    int64_t PressHoldMs() const;
     static int64_t NowMs();
 
     std::atomic<int> m_display_width{0};
@@ -205,8 +225,21 @@ private:
     void FlushExpiredReleases();
     void ClearState();
     void ClearButtons();
+    // Drops every latched button/trigger/D-pad direction now (optionally emitting
+    // the matching VK_PAD key-up), without touching the analog sticks. Caller
+    // holds m_mutex.
+    void ReleaseAllButtonsLocked(bool emit_keyup);
     void QueueReleaseLocked(VirtualZone z);
+    // Arms a latch for a fresh press on a button zone (cancels any pending
+    // auto-release of the same zone). Caller holds m_mutex.
+    void PressZoneLocked(VirtualZone z);
     bool SetZoneButtonLocked(VirtualZone z, bool on);
+    // Physical-pad-aware visibility; caller holds m_mutex (the public getter is
+    // just this plus the lock).
+    bool IsVirtualGamepadVisibleLocked() const {
+        return m_virtual_gamepad_visible.load() &&
+               m_current_state.type != GamepadType::Physical;
+    }
     VirtualZone HitTestInternal(float sx, float sy) const;
 
  public:
@@ -301,7 +334,6 @@ class MclaInputDriver final : public rex::input::InputDriver {
     if (s.dpad_x < 0)  buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_LEFT;
     if (s.dpad_x > 0)  buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT;
 
-    out_state->packet_number = packet.fetch_add(1, std::memory_order_relaxed);
     out_state->gamepad.buttons = buttons;
     uint16_t prev_buttons = last_buttons.exchange(buttons, std::memory_order_relaxed);
     if (trace && buttons != prev_buttons) {
@@ -320,6 +352,26 @@ class MclaInputDriver final : public rex::input::InputDriver {
         static_cast<int16_t>(std::clamp(s.right_x * sens, -1.0f, 1.0f) * 32767.0f);
     out_state->gamepad.thumb_ry =
         static_cast<int16_t>(std::clamp(-s.right_y * sens, -1.0f, 1.0f) * 32767.0f);
+    // XInput changes packet_number only when the reported state changes; the
+    // guest uses that to decide "there is new input". Bumping it on every poll
+    // made a single 600 ms press look like fresh input on each of the guest's
+    // 2-5 Hz samples, so it could act on the same press several times.
+    uint64_t state_hash = 1469598103934665603ull;
+    const auto mix = [&state_hash](uint64_t v) {
+      state_hash = (state_hash ^ v) * 1099511628211ull;
+    };
+    mix(buttons);
+    mix(out_state->gamepad.left_trigger);
+    mix(out_state->gamepad.right_trigger);
+    mix(static_cast<uint16_t>(out_state->gamepad.thumb_lx));
+    mix(static_cast<uint16_t>(out_state->gamepad.thumb_ly));
+    mix(static_cast<uint16_t>(out_state->gamepad.thumb_rx));
+    mix(static_cast<uint16_t>(out_state->gamepad.thumb_ry));
+    static std::atomic<uint64_t> last_state_hash{0};
+    if (last_state_hash.exchange(state_hash, std::memory_order_relaxed) != state_hash) {
+      packet.fetch_add(1, std::memory_order_relaxed);
+    }
+    out_state->packet_number = packet.load(std::memory_order_relaxed);
     GetGamepadManager().NotifyGuestPoll(out_state->gamepad.buttons,
                                         out_state->gamepad.left_trigger,
                                         out_state->gamepad.right_trigger);

@@ -243,11 +243,17 @@ static void DrainInputQueue() {
             // CIÓN, por ejemplo—, que desde fuera parece que no responden.
             const auto& gp = mcla::GetGamepadManager();
             const bool game_running = mcla::GetMenus().IsGameRunning();
-            const bool pad_active = gp.IsVirtualGamepadVisible() && !gp.IsPhysicalConnected();
-            // Only swallow touches over the pad's zones when a pad exists but is
-            // hidden because a physical gamepad took over. If the user disabled
-            // the virtual pad entirely, the touches belong to the game UI.
-            const bool pad_only = game_running && mcla::GetConfig().virtual_gamepad_enabled &&
+            // IsVirtualGamepadVisible() already accounts for the physical pad,
+            // so this is "the pad is on screen and owns the touches".
+            const bool pad_active = gp.IsVirtualGamepadVisible();
+            // Zones only swallow a touch while the pad is off screen for a
+            // reason that is not a physical pad. With a physical pad connected
+            // nothing is drawn there, and swallowing made that touch do nothing
+            // at all: it did not move the (invisible) pad and never reached
+            // ImGui either. If the user disabled the virtual pad entirely, the
+            // touches belong to the game UI too.
+            const bool pad_only = game_running && !gp.IsPhysicalConnected() &&
+                mcla::GetConfig().virtual_gamepad_enabled &&
                 !pad_active && gp.HitTestVirtual(e.x, e.y) != mcla::VirtualZone::None;
             SDL_Event motion;
             std::memset(&motion, 0, sizeof(motion));

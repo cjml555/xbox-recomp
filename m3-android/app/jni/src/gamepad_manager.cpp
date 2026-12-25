@@ -57,11 +57,15 @@ void GamepadManager::Initialize() {
 }
 
 void GamepadManager::Shutdown() {
-    std::lock_guard<std::mutex> lk(m_mutex);
-    if (m_gamepad) {
-        SDL_CloseGamepad(m_gamepad);
-        m_gamepad = nullptr;
+    {
+        // m_gamepad belongs to m_sdl_mutex (see the header).
+        std::lock_guard<std::mutex> slk(m_sdl_mutex);
+        if (m_gamepad) {
+            SDL_CloseGamepad(m_gamepad);
+            m_gamepad = nullptr;
+        }
     }
+    std::lock_guard<std::mutex> lk(m_mutex);
     SDL_Log("GamepadManager shutdown");
     m_initialized = false;
 }
@@ -83,18 +87,35 @@ bool GamepadManager::IsPhysicalConnected() const {
 
 bool GamepadManager::IsVirtualGamepadVisible() const {
     std::lock_guard<std::mutex> lk(m_mutex);
-    return m_virtual_gamepad_visible;
+    // "Visible" means actually on screen: the user/game asked for it AND no
+    // physical pad has taken over. Before, the physical connection was only
+    // checked by the drawer, so this reported 1 (and FeedTouch accepted touches)
+    // while nothing was drawn — the MCLA_UPDATE line said visible=1 with a pad
+    // that was not there.
+    return IsVirtualGamepadVisibleLocked();
 }
 
 void GamepadManager::SetVirtualGamepadVisible(bool visible) {
     std::lock_guard<std::mutex> lk(m_mutex);
-    m_virtual_gamepad_visible = visible;
+    if (m_virtual_gamepad_visible.load() && !visible) {
+        // The pad just left the screen. A finger may still be holding one of its
+        // buttons, and nothing releases it from now on: FeedTouch refuses the
+        // touches and Update() skips UpdateVirtualState(), so the latch armed at
+        // press time (which only FeedTouch or FlushExpiredReleases can clear)
+        // stayed down for ever. The guest then saw A still pressed the next time
+        // the pad appeared, with no way for the user to unstick it.
+        for (auto& t : m_touches) {
+            t = VirtualTouch{};   // forget the pointers; the key-ups are queued below
+        }
+        ReleaseAllButtonsLocked(true);
+    }
+    m_virtual_gamepad_visible.store(visible);
 }
 
 void GamepadManager::ToggleVirtualGamepad() {
-    std::lock_guard<std::mutex> lk(m_mutex);
-    m_virtual_gamepad_visible = !m_virtual_gamepad_visible;
-    LOGI("Virtual gamepad %s", m_virtual_gamepad_visible ? "VISIBLE" : "hidden");
+    const bool next = !IsVirtualGamepadVisible();
+    SetVirtualGamepadVisible(next);
+    LOGI("Virtual gamepad %s", next ? "VISIBLE" : "hidden");
 }
 
 static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
@@ -152,32 +173,53 @@ static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
 }
 
 void GamepadManager::Update() {
-    std::lock_guard<std::mutex> lk(m_mutex);
-    // SDL3 only refreshes the gamepad/joystick state when events are pumped
-    // or the joysticks are updated. The app's loop may not call SDL_PollEvent
-    // every frame, so force the update here: without it the gamepad stays at
-    // zero even though /dev/uinput events are arriving (verified with the
-    // uinput harness reader: RDEV: type=1 code=188 val=1).
-    // Pump the SDL event loop so the gamepad/joystick state is refreshed
-    // before we read it. SDL_UpdateJoysticks alone doesn't update the gamepad
-    // state (this is why phys dbg stayed A=0 while the menu saw the event).
+    // SDL side first, WITHOUT the state lock. SDL3 only refreshes the
+    // gamepad/joystick state when events are pumped or the joysticks updated,
+    // and the app's loop may not call SDL_PollEvent every frame, so force it
+    // here: without it the gamepad stays at zero even though /dev/uinput events
+    // arrive (verified with the uinput harness: RDEV: type=1 code=188 val=1).
+    // SDL_PumpEvents alone was not enough — the gamepad state is only refreshed
+    // by SDL_UpdateJoysticks (phys dbg stayed A=0 without it).
+    //
+    // Pumping and opening a device can take milliseconds, so it must not happen
+    // while holding m_mutex: the guest thread reads the state from
+    // XInputGetState (2-5 Hz) and the UI thread draws the pad, and both stalled
+    // behind this every frame.
     SDL_PumpEvents();
     SDL_UpdateJoysticks();
+
+    GamepadState physical;
+    bool have_physical = false;
+    int joystick_count = 0;
+    int gamepad_count = 0;
+    {
+        std::lock_guard<std::mutex> slk(m_sdl_mutex);
+        SDL_Gamepad* gp = FindFirstGamepad(&joystick_count, &gamepad_count, &m_gamepad);
+        if (gp) {
+            UpdatePhysicalState(gp, physical);
+            have_physical = true;
+        }
+    }
+
+    std::lock_guard<std::mutex> lk(m_mutex);
     ClearState();
     FlushExpiredReleases();
     static int ucount = 0;
     ++ucount;
 
-    int joystick_count = 0;
-    int gamepad_count = 0;
-    SDL_Gamepad* gp = FindFirstGamepad(&joystick_count, &gamepad_count, &m_gamepad);
-
-    if (gp) {
+    if (have_physical) {
         if (!m_physical_active) {
             LOGI("GamepadManager: physical gamepad detected (joysticks=%d gamepads=%d)",
                  joystick_count, gamepad_count);
+            // Any virtual press latched before the pad appeared would keep
+            // shadowing the physical buttons that replace it.
+            ReleaseAllButtonsLocked(true);
         }
-        UpdatePhysicalState(gp, m_current_state);
+        const float left_motor = m_current_state.left_motor;
+        const float right_motor = m_current_state.right_motor;
+        m_current_state = physical;
+        m_current_state.left_motor = left_motor;
+        m_current_state.right_motor = right_motor;
         m_current_state.type = GamepadType::Physical;
         m_current_state.connected = true;
         m_physical_active = true;
@@ -200,16 +242,21 @@ void GamepadManager::Update() {
             }
         }
         m_current_state.type = GamepadType::Virtual;
-        if (m_virtual_gamepad_visible) UpdateVirtualState();
+        if (m_virtual_gamepad_visible.load()) UpdateVirtualState();
         m_current_state.connected = true;
     }
 
     if (InputTrace() && ucount % 30 == 0) {
+        // visible = what the guest and the routing see (pad on screen);
+        // wanted  = what the menu/config asked for, before the physical pad and
+        //           the game state are taken into account.
         __android_log_print(ANDROID_LOG_INFO, "MCLA_UPDATE",
-            "Update #%d type=%d joysticks=%d gamepads=%d physical=%d visible=%d",
+            "Update #%d type=%d joysticks=%d gamepads=%d physical=%d visible=%d wanted=%d poll_ms=%lld",
             ucount, static_cast<int>(m_current_state.type),
             joystick_count, gamepad_count, m_physical_active,
-            m_virtual_gamepad_visible);
+            IsVirtualGamepadVisibleLocked() ? 1 : 0,
+            m_virtual_gamepad_visible.load() ? 1 : 0,
+            (long long)m_guest_poll_ms);
     }
 }
 
@@ -259,17 +306,70 @@ void GamepadManager::QueueReleaseLocked(VirtualZone z) {
     const size_t idx = static_cast<size_t>(z);
     const int64_t now = NowMs();
     m_latch_pending[idx] = true;
-    // Hold at least kMinPressMs so a short tap is not lost between polls;
-    // NotifyGuestPoll shortens this as soon as the guest sees the press.
-    m_release_at_ms[idx] = std::max(m_release_at_ms[idx], now + kMinPressMs);
+    // Hold for at least two of the guest's own poll periods so the lift cannot
+    // fall between two samples; NotifyGuestPoll shortens this as soon as the
+    // guest sees the press, so a control does not feel sticky.
+    m_release_at_ms[idx] = std::max(m_release_at_ms[idx], now + PressHoldMs());
     if (m_press_cap_at_ms[idx] == 0)
         m_press_cap_at_ms[idx] = now + kMaxLatchMs;
+}
+
+int64_t GamepadManager::PressHoldMs() const {
+    // The guest samples the pad at 2-5 Hz (its frame is 200-400 ms), so the old
+    // fixed 250 ms latch could expire before its next look: the press went down
+    // and up entirely between two samples and was never reported. Two measured
+    // poll periods cover the gap; the floor covers the first polls (before any
+    // interval has been measured) and the cap keeps a fast guest from making the
+    // buttons feel stuck.
+    const int64_t two_periods = m_guest_poll_ms * 2;
+    return std::clamp<int64_t>(two_periods, kPressHoldFloorMs, kPressHoldMaxMs);
+}
+
+void GamepadManager::PressZoneLocked(VirtualZone z) {
+    if (!IsLatchZone(z)) return;
+    const size_t idx = static_cast<size_t>(z);
+    const int64_t now = NowMs();
+    m_release_at_ms[idx] = 0;  // cancel a pending auto-release
+    m_latch_pending[idx] = false;
+    m_press_seen[idx] = false;
+    m_press_cap_at_ms[idx] = now + kMaxLatchMs;
+}
+
+void GamepadManager::ReleaseAllButtonsLocked(bool emit_keyup) {
+    for (size_t i = 0; i < kZoneCount; ++i) {
+        const VirtualZone z = static_cast<VirtualZone>(i);
+        if (!IsLatchZone(z)) continue;
+        // Only report a key-up for a button that was actually down: clearing a
+        // pad with nothing pressed must not queue releases nobody asked for.
+        if (emit_keyup && m_zone_pressed[i]) QueueKey(z, false);
+        // SetZoneButtonLocked() also recomputes the D-pad axis from both arms,
+        // so clearing every arm leaves dpad_x/dpad_y at 0.
+        SetZoneButtonLocked(z, false);
+    }
+    m_release_at_ms.fill(0);
+    m_press_cap_at_ms.fill(0);
+    m_latch_pending.fill(false);
+    m_press_seen.fill(false);
 }
 
 void GamepadManager::NotifyGuestPoll(uint16_t buttons, uint8_t left_trigger,
                                      uint8_t right_trigger) {
     std::lock_guard<std::mutex> lk(m_mutex);
     const int64_t now = NowMs();
+
+    // Measure the guest's real sampling cadence: it decides how long a lifted
+    // button must stay down to be seen (PressHoldMs). Smoothed so one slow frame
+    // does not make every control feel sticky, and bounded to ignore bursts of
+    // back-to-back reads (the guest reads the pad more than once per frame for
+    // capabilities/other users) and long pauses (loading screens).
+    if (m_last_poll_ms != 0) {
+        const int64_t dt = now - m_last_poll_ms;
+        if (dt >= 20 && dt <= 1000) {
+            m_guest_poll_ms = m_guest_poll_ms == 0 ? dt : (m_guest_poll_ms * 7 + dt) / 8;
+        }
+    }
+    m_last_poll_ms = now;
+
     for (size_t i = 0; i < kZoneCount; ++i) {
         if (!m_latch_pending[i] || !m_release_at_ms[i]) continue;
         bool seen = false;
@@ -317,6 +417,9 @@ void GamepadManager::ClearState() {
 }
 
 void GamepadManager::ClearButtons() {
+    // Latches, deadlines and the per-zone "pressed" flags first: without this
+    // the D-pad axis is recomputed below from stale arms.
+    ReleaseAllButtonsLocked(false);
     m_current_state.a = false;
     m_current_state.b = false;
     m_current_state.x = false;
@@ -328,15 +431,12 @@ void GamepadManager::ClearButtons() {
     m_current_state.guide = false;
     m_current_state.lstick = false;
     m_current_state.rstick = false;
-    m_current_state.left_trigger = 0.0f;
-    m_current_state.right_trigger = 0.0f;
     m_current_state.left_motor = 0.0f;
     m_current_state.right_motor = 0.0f;
-    m_release_at_ms.fill(0);
-    m_press_cap_at_ms.fill(0);
-    m_latch_pending.fill(false);
-    m_press_seen.fill(false);
-    m_zone_pressed.fill(false);
+    m_current_state.left_trigger = 0.0f;
+    m_current_state.right_trigger = 0.0f;
+    m_current_state.dpad_x = 0;
+    m_current_state.dpad_y = 0;
 }
 
 static bool IsLatchZone(VirtualZone z) {
@@ -392,7 +492,7 @@ bool GamepadManager::SetZoneButtonLocked(VirtualZone z, bool on) {
 
 void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
     std::lock_guard<std::mutex> lk(m_mutex);
-    if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible ||
+    if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible.load() ||
         m_current_state.type == GamepadType::Physical) {
         // Pad disabled or a physical controller owns the state: never feed
         // touches into hidden zones, and release anything this pointer latched
@@ -435,14 +535,9 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
         t.down = true;
         VirtualZone z = HitTestInternal(x, y);
         t.zone = z;
-        if (IsLatchZone(z)) {
-            const size_t idx = static_cast<size_t>(z);
-            const int64_t now = NowMs();
-            m_release_at_ms[idx] = 0;  // cancel a pending auto-release
-            m_latch_pending[idx] = false;
-            m_press_seen[idx] = false;
-            m_press_cap_at_ms[idx] = now + kMaxLatchMs;
-        }
+        // Fresh press: cancel any pending auto-release of the same button and
+        // re-arm its "keep it down until the guest sees it" cap.
+        if (IsLatchZone(z)) PressZoneLocked(z);
         if (InputTrace() && z != VirtualZone::None &&
             z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
             __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
@@ -462,7 +557,7 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
 
 void GamepadManager::MoveTouch(int pointer_id, float x, float y) {
     std::lock_guard<std::mutex> lk(m_mutex);
-    if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible ||
+    if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible.load() ||
         m_current_state.type == GamepadType::Physical) return;
     // ACTION_MOVE is not a lift. Only refresh the pointer position: the
     // stick/D-pad state is recomputed from it by UpdateVirtualState(), and the
@@ -537,7 +632,7 @@ VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
         if (htc < 6) { htc++;
           __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
                               "hit x=%.0f y=%.0f vis=%d dw=%d dh=%d", sx, sy,
-                              m_virtual_gamepad_visible ? 1 : 0, m_display_width.load(),
+                              m_virtual_gamepad_visible.load() ? 1 : 0, m_display_width.load(),
                               m_display_height.load());
         }
     }
@@ -646,11 +741,25 @@ void GamepadManager::UpdateVirtualState() {
     // so that a short tap survives the guest's slow input polling; do not reset
     // them here.
 
-    for (const auto& t : m_touches) {
+    for (auto& t : m_touches) {
         if (t.pointer_id < 0 || !t.down) continue;
         float tx = t.x, ty = t.y;
 
         VirtualZone z = HitTestInternal(tx, ty);
+        // A latched button is only released by the lift, so when this pointer
+        // slides onto or off a button the bookkeeping has to follow: otherwise a
+        // button that was pressed and then dragged away (or one reached by
+        // dragging off a stick) stayed down until the finger lifted — a stuck
+        // accelerate/brake/handbrake in game.
+        if (z != t.zone && (IsLatchZone(t.zone) || IsLatchZone(z))) {
+            if (IsLatchZone(t.zone)) QueueReleaseLocked(t.zone);
+            t.zone = z;
+            if (IsLatchZone(z)) {
+                PressZoneLocked(z);
+                SetZoneButtonLocked(z, true);
+                QueueKey(z, true);
+            }
+        }
         if (z == VirtualZone::None) continue;
         if (InputTrace() && z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
           __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
@@ -772,19 +881,31 @@ void GamepadManager::SetVibration(float left, float right) {
     }
     left  = std::clamp(left,  0.0f, 1.0f);
     right = std::clamp(right, 0.0f, 1.0f);
-    std::lock_guard<std::mutex> lk(m_mutex);
-    m_current_state.left_motor  = left;
-    m_current_state.right_motor = right;
-
-    int joystick_count = 0;
-    int gamepad_count = 0;
-    SDL_Gamepad* gp = FindFirstGamepad(&joystick_count, &gamepad_count, &m_gamepad);
-    if (gp) {
-        SDL_RumbleGamepad(gp,
-            static_cast<uint16_t>(left  * 0xFFFF),
-            static_cast<uint16_t>(right * 0xFFFF),
-            1000);
+    {
+        // Only publish the values here. This runs on the guest thread
+        // (XInputSetState) while the UI thread draws and the host loop updates:
+        // scanning for devices here —SDL_GetJoysticks/SDL_GetGamepads and, worse,
+        // SDL_OpenGamepad when none was open yet— held the state lock across SDL
+        // work on every vibration call and could stall both. It also "worked"
+        // with no pad at all, reporting success to the guest.
+        std::lock_guard<std::mutex> lk(m_mutex);
+        m_current_state.left_motor  = left;
+        m_current_state.right_motor = right;
     }
+
+    // Rumble only an already-open physical pad. m_gamepad is opened/closed by
+    // Update() under m_sdl_mutex; off the pad, this is a no-op (no device, no
+    // rumble) and the SDL call is made outside both locks.
+    SDL_Gamepad* gamepad = nullptr;
+    {
+        std::lock_guard<std::mutex> slk(m_sdl_mutex);
+        gamepad = m_gamepad;
+    }
+    if (!gamepad) return;
+    SDL_RumbleGamepad(gamepad,
+        static_cast<uint16_t>(left  * 0xFFFF),
+        static_cast<uint16_t>(right * 0xFFFF),
+        (left > 0.0f || right > 0.0f) ? 1000 : 0);
 }
 
 GamepadManager& GetGamepadManager() {
