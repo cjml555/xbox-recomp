@@ -1,0 +1,119 @@
+# Diagnóstico de rendimiento, segunda pasada — el cuello es la GPU (24 dic 2026, ~19:30 CST)
+
+**Autor:** JARVIS (sesión desktop) sobre `/home/jhon/Proyectos/xbox-recomp`.
+**Dispositivo:** Motorola Edge 50 Fusion (`ZY22KLVX6P`), Android 16, kernel 5.10.
+**Alcance:** por qué el mundo avanza a un tercio de la velocidad real. Corrige la conclusión del
+informe de las 14:55 (`diagnostico-rendimiento-24dic.md`), que situaba el cuello en la CPU y en el
+hilo que releía `/proc/self/maps`.
+
+Regla: **[M]** medido hoy con el instrumento indicado; **[H]** hipótesis no verificada.
+
+---
+
+## 1. Resumen
+
+1. **[M] El tick no es trabajo: es una espera.** `823057E8` desciende a `821C90C0` →
+   `NtWaitForSingleObjectEx`, y con contadores `thread_local` (los de antes se contaminaban entre
+   hilos) sale **una sola espera por frame** (`waits_per_tick=1,0`) que se lleva **el 100 % del
+   tick**: `avg_wait ≈ avg_total` en todas las ventanas de 2 s (549,0 ms de 550,0; 113,0 de 113,0).
+   El trabajo propio del tick es 0,0–0,5 ms.
+2. **[M] Ese `823057E8` es la espera de *render done*** del hand-over: la referencia del mismo
+   motor (`LARecomp/src/mc_engine/hooks/frame_pacing.cpp:7-16`) describe `sub_82131508` como el
+   bucle principal —actualiza el juego y luego `sub_82305D00` "waits for the render thread to
+   finish the frame it was given last (`sub_823057E8`, *render done*), swaps the frame buffers and
+   signals the render thread"— y `sub_82305E38` como el hilo de render. Es decir: el tick dura lo
+   que tarda el hilo de render, y **el hilo de render tarda lo que tarda la GPU**.
+3. **[M] La GPU está saturada y al máximo de reloj.** `gpubusy` marca **1.019.674 / 1.020.091 =
+   99,96 %** con el juego en marcha, y `0 0` con la app detenida (el contador es real, no
+   decorativo); `gpuclk = 676 MHz = max_gpuclk` con el gobernador `msm-adreno-tz`. La CPU, en
+   cambio, usa ~2,6 de 8 núcleos y los dos hilos del frame (`Main XThread` y el de render) están en
+   `futex_wait`: nadie quema CPU.
+4. **[M] El juego dibuja la escena en dos pasadas.** En `sub_8217A470` (*BeginTiledRendering*) el
+   tile sale **1280x512** sobre una pantalla **1280x720** → tiling predicado en **2 pasadas**;
+   720p con MSAA no cabe en las 2048 baldosas de EDRAM. Con el juego en 1 muestra el tile pasa a
+   **1280x1024** y queda **1 pasada**.
+5. **[M] La palanca medida es el MSAA del juego: el tick cae a un cuarto, y el reloj del mundo pasa
+   del 34 % al 60–82 %.** A/B con el mismo APK, la misma pantalla (título) y ventanas de 95 s; lo
+   único que cambia es `config.json`, y el estado del MSAA se confirma con el tiling:
+
+   | Configuración | tile / pasadas | tick mediano | reloj del mundo |
+   |---|---|---|---|
+   | MSAA 4x (valor por defecto hasta hoy) | 1280x512 → **2** | **536 ms** | **34 %** |
+   | MSAA 1x | 1280x1024 → **1** | **113 ms** | **82 %** |
+   | MSAA 1x, segunda ventana | 1280x1024 → **1** | 191 ms | 60 % |
+   | MSAA 1x + sin motion blur + sin sombras de impostor | 1280x1024 → **1** | 115 ms | 81 % |
+
+   El reloj del mundo se mueve con el tramo del vuelo de cámara del título que toque (la autopista
+   pesa más que la calle con coches), así que el número estable es el **tick mediano**: 536 ms con
+   4 muestras contra 113–191 ms con 1. El motion blur y las sombras de impostor no mueven la aguja
+   en esta pantalla; el MSAA, sí.
+6. **[M] Mapa productor/consumidor del semáforo** (agregado por hilo y handle cada 2 s): el hilo de
+   render señaliza el semáforo de *render done* (`0xF80004C8` en las corridas de hoy) **2–2,5
+   veces/s**, exactamente el ritmo del tick; el hilo principal lo espera una vez por frame. El ritmo
+   del juego *es* el ritmo con que la GPU termina la escena.
+
+---
+
+## 2. Arreglo aplicado
+
+`Patch_DisableMSAA` (stub hasta hoy) se conecta al interruptor **MSAA** de *Gráficos*: cuando está
+apagado fuerza la rama de 1 muestra del juego (`r11 != 0` → `device+384 = 1`), la misma que usa
+LARecomp con `disable_msaa`. El valor por defecto pasa a **apagado** en `config.h`, porque con 4
+muestras el tiling parte la pantalla en dos pasadas y la escena se paga casi dos veces.
+
+También se conectan, por coherencia con sus casillas de *Gráficos*, `Patch_DisableMotionBlur` y
+`Patch_DisableImposterShadows` (los dos siguen encendidos por defecto: no se midió ganancia con
+ellos).
+
+---
+
+## 3. Cómo volver a medirlo
+
+```bash
+# tick, tiling y tiling del juego
+adb logcat | grep -E "MCLA_TickSum|MCLA_Tiling"
+# reloj del mundo
+adb logcat | grep "world clock advance"
+# GPU saturada (0/0 = GPU ociosa; ~1.0 = 100 %)
+adb shell su -c 'cat /sys/class/kgsl/kgsl-3d0/gpubusy'
+# cambiar el MSAA sin recompilar: config.json del app
+adb shell am force-stop com.mcla.recomp
+adb shell "run-as com.mcla.recomp sh -c 'cat > files/config.json'" < config.json   # msaa_enabled
+```
+Criterio: con el tiling en **1 pasada** el tick debe quedar por debajo del recorte de 125 ms
+(`frame step capped` deja de aparecer) y el reloj del mundo por encima del 80 %.
+
+---
+
+## 4. Qué queda
+
+- **[M] Con MSAA apagado la GPU sigue al 100 %**: 113 ms de GPU por frame a 720p y 1 muestra (unos
+  3,4 fps de escena) siguen siendo mucho para lo que se ve. Saturación no es lo mismo que coste
+  justificado; falta saber **en qué se va**.
+- Siguiente instrumentación, en el backend Vulkan (`rexglue-sdk/src/graphics/vulkan/command_processor.cpp`):
+  contadores por frame de draws, pases de render, resolves/copias y bytes movidos, con una línea por
+  segundo. Los contadores de `rex::perf` ya existen pero **solo el backend D3D12 llama a
+  `PROFILE_DRAW_CALL`**; el de Vulkan no cuenta nada.
+- Palancas siguientes, por orden de coste/beneficio: resolución interna del juego (hoy 1280x720 la
+  fija el propio guest), post-proceso (DoF, bloom), y el resto de `Patch_*` de `graphics.cpp` de
+  LARecomp que siguen siendo stub (DoF, LOD de tráfico/ciudad, `Patch_SingleTile` — que aquí ya no
+  hace falta: sin MSAA el guest ya pide una sola pasada).
+- El informe de las 14:55 sigue siendo válido en lo suyo (el hilo que releía `/proc/self/maps` y el
+  mapa-sombra), pero **su conclusión de que el tick está "bloqueado por CPU/espera mutua" no se
+  sostiene**: con ese hilo ya dormido, el tick sigue al 100 % en una espera cuyo reloj lo marca la
+  GPU.
+
+---
+
+## 5. Instrumentación dejada en el árbol
+
+`m3-android/app/jni/src/game_hooks.cpp`:
+
+- `rex_sub_823057E8` (tick): reparto por tick — total, tiempo y número de esperas de `90C0`, trabajo
+  propio, detalle de cada espera (handle y ms) — más un resumen por hilo cada 2 s (`MCLA_TickSum`).
+- `rex_sub_821C90C0` (`NtWaitForSingleObject`): contadores `thread_local` y resumen por hilo
+  (`MCLA_Wait90`), más el detalle de esperas > 50 ms (`MCLA_LongWait`).
+- `rex_sub_821CC800` (camino de señal): señales por hilo cada 2 s (`MCLA_SignalCost`).
+- `rex_sub_821C9108` (*Signal* del guest): señales por (hilo, handle) cada 2 s (`MCLA_Signals2s`).
+- `Patch_SingleTile`: tiling observado (`MCLA_Tiling`) sin forzarlo.
+- `Patch_EdramLimit`: avisa si el guest pide más de 2048 baldosas (`MCLA_Edram`).

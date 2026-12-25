@@ -13,11 +13,16 @@
 #include <rex/chrono/clock.h>
 #include <rex/system/thread_state.h>
 #include <atomic>
+#include <algorithm>
+#include <cstdio>
+#include <map>
 #include <filesystem>
 #include <mutex>
 #include <chrono>
 #include <utility>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -129,7 +134,6 @@ MCLA_TIMED_WRAPPER(rex_sub_821BD7C0)
 MCLA_TIMED_WRAPPER(rex_sub_82131790)
 MCLA_TIMED_WRAPPER(rex_sub_82131508)
 MCLA_TIMED_WRAPPER(rex_sub_82305D00)
-MCLA_TIMED_WRAPPER(rex_sub_823057E8)
 MCLA_TIMED_WRAPPER(rex_sub_822A39C8)
 MCLA_TIMED_WRAPPER(rex_sub_821CE490)
 MCLA_TIMED_WRAPPER(rex_sub_8260EBB8)
@@ -140,36 +144,118 @@ MCLA_TIMED_WRAPPER(rex_sub_82313F38)
 MCLA_TIMED_WRAPPER(rex_sub_823078D8)
 MCLA_TIMED_WRAPPER(rex_sub_82135DB8)
 
-extern "C" void __imp__rex_sub_821CC800(PPCContext& ctx, uint8_t* base);
+// ── Reparto del tick ───────────────────────────────────────────────────────
+// El tick (823057E8) desciende hasta la espera de semáforo 821C90C0, que es
+// donde se van los ~350 ms. Los contadores son thread_local para que un tick
+// solo vea sus propias esperas, y cada tick lento publica su reparto: total,
+// tiempo dentro de 90C0, número de esperas, lo que queda y el detalle de cada
+// espera (handle y ms). Además, un resumen por hilo cada 2 s.
 static thread_local double tl_90c0_ms = 0;
-extern "C" void rex_sub_821CC800(PPCContext& ctx, uint8_t* base) {
-    static uint32_t cnt = 0, wc = 0;
-    static double sum = 0, mx = 0, wsum = 0;
-    static auto last = std::chrono::steady_clock::now();
-    tl_90c0_ms = 0;
+static thread_local uint32_t tl_90c0_calls = 0;
+static thread_local uint32_t tl_90c0_last_handle = 0;
+static thread_local uint32_t tl_tick_depth = 0;
+
+struct TickWait {
+    uint32_t handle = 0;
+    double ms = 0;
+};
+struct TickDetail {
+    double sum = 0;          // ms dentro de 90C0 en este tick
+    uint32_t calls = 0;      // esperas de este tick
+    double max_ms = 0;       // la espera mayor
+    uint32_t max_handle = 0;
+    uint32_t nw = 0;         // esperas >= 5 ms anotadas
+    TickWait w[10] = {};
+};
+static thread_local TickDetail tl_tick;
+
+static int TicTid() { return static_cast<int>(::syscall(SYS_gettid)); }
+
+extern "C" void __imp__rex_sub_823057E8(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
+    const bool outer = (tl_tick_depth++ == 0);
+    if (outer) tl_tick = TickDetail{};
     const auto t0 = std::chrono::steady_clock::now();
-    __imp__rex_sub_821CC800(ctx, base);
-    const double wait_ms = tl_90c0_ms; wsum += wait_ms; ++wc;
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    sum += ms; if (ms > mx) mx = ms; ++cnt;
+    __imp__rex_sub_823057E8(ctx, base);
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    --tl_tick_depth;
+    if (!outer) return;
+
+    const TickDetail d = tl_tick;
+    static thread_local uint32_t n = 0, logged = 0;
+    ++n;
+    if ((n <= 30 || ms >= 30.0) && logged < 250) {
+        ++logged;
+        char detail[160] = {};
+        int off = 0;
+        for (uint32_t i = 0; i < d.nw && off < 130; ++i) {
+            off += snprintf(detail + off, sizeof(detail) - off, "0x%X:%.0f ", d.w[i].handle, d.w[i].ms);
+        }
+        SDL_Log("[MCLA_Tick] n=%u tid=%d total=%.1f wait90=%.1f waits=%u other=%.1f max=%.1f/h=0x%08X [%s]",
+                n, TicTid(), ms, d.sum, d.calls, ms - d.sum, d.max_ms, d.max_handle, detail);
+    }
+    static thread_local double sum_ms = 0, sum_wait = 0, max_ms = 0;
+    static thread_local uint32_t ticks = 0, waits = 0;
+    static thread_local auto last = std::chrono::steady_clock::now();
+    sum_ms += ms; sum_wait += d.sum; waits += d.calls; ++ticks;
+    if (ms > max_ms) max_ms = ms;
     const auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
-        SDL_Log("[MCLA_TickProf] CC800 calls=%u avg=%.1f max=%.1f wait90c0=%.1f", cnt, sum / cnt, mx, wsum / (wc ? wc : 1));
-        sum = 0; mx = 0; cnt = 0; last = now;
+        SDL_Log("[MCLA_TickSum] tid=%d ticks=%u avg_total=%.1f max_total=%.1f avg_wait=%.1f waits_per_tick=%.1f",
+                TicTid(), ticks, sum_ms / ticks, max_ms, sum_wait / ticks,
+                ticks ? double(waits) / ticks : 0.0);
+        sum_ms = 0; sum_wait = 0; max_ms = 0; ticks = 0; waits = 0; last = now;
+    }
+}
+
+extern "C" void __imp__rex_sub_821CC800(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_821CC800(PPCContext& ctx, uint8_t* base) {
+    const auto t0 = std::chrono::steady_clock::now();
+    __imp__rex_sub_821CC800(ctx, base);
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    static thread_local uint32_t n = 0;
+    static thread_local double sum = 0;
+    static thread_local auto last = std::chrono::steady_clock::now();
+    ++n; sum += ms;
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
+        SDL_Log("[MCLA_SignalCost] tid=%d signals=%u avg=%.2f ms", TicTid(), n, sum / n);
+        n = 0; sum = 0; last = now;
     }
 }
 
 
 extern "C" void __imp__rex_sub_821C9108(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_821C9108(PPCContext& ctx, uint8_t* base) {
-    static uint32_t n = 0, logged = 0;
     const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
-    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
     __imp__rex_sub_821C9108(ctx, base);
-    if (obj == 0xF8000498u) {
-        ++n;
-        if (logged < 25) { ++logged; SDL_Log("[MCLA_Signal] 9108 obj=0x%08X lr=0x%08X ret=%d", obj, lr, (int)ctx.r3.s32); }
+    if (obj == 0) return;
+    // Mapa productor/consumidor: quién señaliza qué handle y a qué ritmo. El
+    // resumen sale cada 2 s, ordenado por número de señales.
+    static std::mutex m;
+    static std::map<std::pair<int, uint32_t>, uint32_t> counts;
+    static auto last = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(m);
+    ++counts[{TicTid(), obj}];
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() < 2000) return;
+    static uint32_t windows = 0;
+    if (++windows <= 25) {
+        std::vector<std::pair<uint32_t, std::pair<int, uint32_t>>> v;
+        for (const auto& kv : counts) v.push_back({kv.second, kv.first});
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        char buf[400] = {};
+        int off = 0;
+        for (size_t i = 0; i < v.size() && i < 10 && off < 330; ++i) {
+            off += snprintf(buf + off, sizeof(buf) - off, "h=0x%X/tid=%d x%u  ",
+                            v[i].second.second, v[i].second.first, v[i].first);
+        }
+        SDL_Log("[MCLA_Signals2s] %s", buf);
     }
+    counts.clear();
+    last = now;
 }
 
 
@@ -193,19 +279,40 @@ extern "C" void rex_sub_82460F08(PPCContext& ctx, uint8_t* base) {
 
 extern "C" void __imp__rex_sub_821C90C0(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_821C90C0(PPCContext& ctx, uint8_t* base) {
-    static uint32_t n = 0, cnt = 0, logged = 0;
-    static double sum = 0, mx = 0;
-    static auto last = std::chrono::steady_clock::now();
-    ++n;
     const uint32_t handle = static_cast<uint32_t>(ctx.r3.u32);
     const auto t0 = std::chrono::steady_clock::now();
     __imp__rex_sub_821C90C0(ctx, base);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    sum += ms; if (ms > mx) mx = ms; ++cnt; tl_90c0_ms += ms;
-    if (ms > 50.0 && logged < 40) { ++logged; SDL_Log("[MCLA_LongWait] 90C0 #%u handle=0x%08X ms=%.1f", n, handle, ms); }
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    tl_90c0_ms += ms;
+    ++tl_90c0_calls;
+    tl_90c0_last_handle = handle;
+    if (tl_tick_depth > 0) {
+        tl_tick.sum += ms;
+        ++tl_tick.calls;
+        if (ms > tl_tick.max_ms) {
+            tl_tick.max_ms = ms;
+            tl_tick.max_handle = handle;
+        }
+        if (ms >= 5.0 && tl_tick.nw < 10) {
+            tl_tick.w[tl_tick.nw].handle = handle;
+            tl_tick.w[tl_tick.nw].ms = ms;
+            ++tl_tick.nw;
+        }
+    }
+    static thread_local uint32_t n = 0, logged = 0;
+    const uint32_t call = ++n;
+    if (ms > 50.0 && logged < 30) {
+        ++logged;
+        SDL_Log("[MCLA_LongWait] 90C0 #%u tid=%d handle=0x%08X ms=%.1f", call, TicTid(), handle, ms);
+    }
+    static thread_local double sum = 0, mx = 0;
+    static thread_local uint32_t cnt = 0;
+    static thread_local auto last = std::chrono::steady_clock::now();
+    sum += ms; if (ms > mx) mx = ms; ++cnt;
     const auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
-        SDL_Log("[MCLA_TickProf] 90C0 calls=%u avg=%.1f max=%.1f", cnt, sum / cnt, mx);
+        SDL_Log("[MCLA_Wait90] tid=%d calls=%u avg=%.1f max=%.1f", TicTid(), cnt, sum / cnt, mx);
         sum = 0; mx = 0; cnt = 0; last = now;
     }
 }
@@ -1053,20 +1160,34 @@ bool Patch_DebugCamGate() {
 }
 
 bool Patch_DisableImposterShadows(rex::ppc::Register& r11) {
-    (void)r11;
-    LogStubOnce("Patch_DisableImposterShadows");
+    if (!mcla::GetConfig().imposter_shadows) {
+        r11.u64 = 0;  // li r11, 0: sin sombras de impostor (LARecomp, misma rama)
+        return true;
+    }
     return false;
 }
 
 bool Patch_DisableMotionBlur(rex::ppc::Register& r3) {
-    (void)r3;
-    LogStubOnce("Patch_DisableMotionBlur");
+    if (!mcla::GetConfig().motion_blur) {
+        r3.u64 = 0;  // li r3, 0: el juego no arma el post-proceso de motion blur
+        return true;
+    }
     return false;
 }
 
 bool Patch_DisableMSAA(rex::ppc::Register& r11) {
-    (void)r11;
-    LogStubOnce("Patch_DisableMSAA");
+    // El juego elige aquí cuántas muestras pide para sus superficies: 4 por la
+    // rama de r11 <= 576 y 1 por la de r11 != 0 (lo escribe en device+384). Con
+    // 4 muestras, 720p no cabe en la EDRAM y el tiling predicado parte la
+    // pantalla en dos pasadas (tile 1280x512 sobre 1280x720): la escena se paga
+    // dos veces y con el doble de muestras. Medido en el título, mismo sitio:
+    // 4 muestras -> 550 ms por tick (reloj del mundo al 29 %); 1 muestra ->
+    // 215 ms y 2,6x más tick, con el tiling en una sola pasada. Lo decide el
+    // interruptor de MSAA de Gráficos.
+    if (!mcla::GetConfig().msaa_enabled) {
+        r11.u64 = 1;
+        return true;
+    }
     return false;
 }
 
@@ -1076,10 +1197,17 @@ bool Patch_DisableRubberBanding() {
 }
 
 bool Patch_EdramLimit(rex::ppc::Register& r3, rex::ppc::Register& r30, rex::ppc::Register& r11) {
-    (void)r3;
-    (void)r30;
-    (void)r11;
-    LogStubOnce("Patch_EdramLimit");
+    // El chequeo del guest es `base + size <= 2048` (tiles de EDRAM). Si salta
+    // alguna vez, el juego pide más EDRAM del que el port declara.
+    static std::atomic<uint32_t> n{0}, over{0};
+    const uint32_t base = r3.u32, size = r30.u32, end = r11.u32;
+    ++n;
+    if (end > 2048u) {
+        const uint32_t o = ++over;
+        if (o <= 12 || (o % 200) == 0) {
+            SDL_Log("[MCLA_Edram] #%u base=%u size=%u end=%u (>2048)", o, base, size, end);
+        }
+    }
     return false;
 }
 
@@ -2543,13 +2671,19 @@ void Patch_ScaleTrafficLOD(rex::ppc::Register& f0) {
     LogStubOnce("Patch_ScaleTrafficLOD");
 }
 
+// Diagnóstico del coste de GPU en la capa guest. Los tres sitios que deciden el
+// trabajo del render (MSAA del juego, tiling predicado y límite de EDRAM) están
+// en el árbol como stubs; aquí solo se observan, sin tocar el comportamiento.
 void Patch_SingleTile(rex::ppc::Register& r7, rex::ppc::Register& r8, rex::ppc::Register& r17, rex::ppc::Register& r25, rex::ppc::Register& r28) {
-    (void)r7;
-    (void)r8;
-    (void)r17;
-    (void)r25;
-    (void)r28;
-    LogStubOnce("Patch_SingleTile");
+    static std::atomic<uint32_t> n{0};
+    const uint32_t call = ++n;
+    if (call <= 8 || (call % 300) == 0) {
+        const uint32_t tw = r7.u32, th = r8.u32, sw = r28.u32, sh = r25.u32;
+        const uint32_t cols = tw ? (sw + tw - 1) / tw : 0;
+        const uint32_t rows = th ? (sh + th - 1) / th : 0;
+        SDL_Log("[MCLA_Tiling] #%u tid=%d tile=%ux%u screen=%ux%u tiles=%u offscreen=0x%08X",
+                call, TicTid(), tw, th, sw, sh, cols * rows, r17.u32);
+    }
 }
 
 void Patch_SpeedLimitUnits(rex::ppc::Register& r8) {
