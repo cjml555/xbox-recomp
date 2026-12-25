@@ -1,5 +1,7 @@
 # Changelog
 
+> **📌 Documento histórico (snapshot · hasta 20 nov 2026):** no se sigue actualizando; las entradas posteriores al 20-nov-2026 están en el historial de commits y en `docs/team/cronologia-optimizacion-24dic.md`. **Estado vigente:** `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md`.
+
 Todos los cambios notables a este proyecto serán documentados en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).

@@ -1,5 +1,7 @@
 # Plan de Proyecto: MCLA Recomp — Android
 
+> **📌 Documento histórico (snapshot · plan inicial, 18 nov 2026):** decisiones y objetivos de partida; no refleja el avance posterior ni corrige cifras antiguas. **Estado vigente:** `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md`.
+
 **Coordinador:** plan inicial basado en investigación (18 nov 2026)
 **Juego:** Midnight Club: Los Angeles Complete Edition (Xbox 360, title `545407F8`)
 **Enfoque:** Recompilación estática (ReXGlue) → nativo ARM64

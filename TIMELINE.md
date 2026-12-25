@@ -1,5 +1,7 @@
 # Línea de Tiempo del Proyecto
 
+> **📌 Documento histórico (snapshot · 18–20 nov 2026):** conservado como registro de esa etapa; fechas, cifras y estados pueden estar desfasados frente a `HEAD`. **Estado vigente:** `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md` y `docs/team/cronologia-optimizacion-24dic.md`.
+
 Registro cronológico de hitos y decisiones del proyecto MCLA Recomp — Android.
 
 ---

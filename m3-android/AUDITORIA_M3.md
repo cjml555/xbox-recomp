@@ -1,5 +1,7 @@
 # Auditoría Técnica — M3 (App Android) — codegen → APK
 
+> **📌 Documento histórico (snapshot · 20 nov 2026):** cifras de hooks, tamaños de APK y requisitos de manifiesto de esa fecha; varios ya fueron corregidos en `HEAD` (#010/#011/#012) y el conteo real de `Hook_*` cambió. **Estado vigente:** `README.md`, `PROGRESS.md`, `ISSUES.md`, `docs/team/hooks-triage.md`.
+
 Fecha: 2026-11-20
 Estado general: **INTEGRACIÓN COMPLETA Y CONSTRUYENDO** (debug APK de 55 MB generado).
 
