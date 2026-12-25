@@ -36,18 +36,18 @@ El código nativo de Xbox 360 (PowerPC Xenon) se traduce a C++ y se compila como
 
 ## Capturas
 
-![Menú principal del launcher](docs/screenshots/launcher.png)
+![Menú principal del launcher](docs/screenshots/launcher.webp)
 
 *Menú principal del launcher: JUGAR, CONFIGURACIÓN, CONTROLES, DESARROLLO, CRÉDITOS, ACTUALIZAR y SALIR.*
 
 | Pantalla de título | Carga |
 |:---:|:---:|
-| ![Pantalla de título](docs/screenshots/title.png) | ![Pantalla de carga](docs/screenshots/loading.png) |
+| ![Pantalla de título](docs/screenshots/title.webp) | ![Pantalla de carga](docs/screenshots/loading.webp) |
 | *Pantalla de título con los controles táctiles en pantalla.* | *Pantalla de carga.* |
 
 | Logo MCLA | Título sobre Los Ángeles |
 |:---:|:---:|
-| ![Logo MCLA](docs/screenshots/logo.png) | ![Título sobre Los Ángeles](docs/screenshots/title-los-angeles.png) |
+| ![Logo MCLA](docs/screenshots/logo.webp) | ![Título sobre Los Ángeles](docs/screenshots/title-los-angeles.webp) |
 | *Logo MCLA.* | *Pantalla de título sobre el centro de Los Ángeles, con el pad virtual visible.* |
 
 ---
@@ -192,7 +192,7 @@ xbox-recomp/
 ├── PROGRESS.md / PLAN.md      # Seguimiento y hoja de ruta
 ├── docs/
 │   ├── AUDIO.md               # Notas de audio
-│   ├── screenshots/           # Capturas para el README
+│   ├── screenshots/           # Capturas WebP para el README
 │   └── team/                  # Documentos del equipo (triaje, parches, investigación)
 ├── patches/                   # Parches para ReXGlue
 ├── rexglue-sdk/               # SDK ReXGlue (repo anidado, no versionado aquí)

@@ -8,7 +8,7 @@ Estado actual al 24 de diciembre de 2026 - M4 alcanzado, M5 en curso
 **Fase actual:** M4 — Boot en hardware real ✅ alcanzado → M5 — Audio y rendimiento 🔄 en curso  
 **Progreso general:** no recalculado (dato heredado de 2026-11-20: ~55%)  
 **Bloqueantes activos:** 0 críticos para arranque; gaps funcionales: `updater.cpp`, `shader_generator.cpp` y `vulkan_catalog.cpp` con stub/TODO; 123 de 124 funciones `Hook_*` sin lógica de juego (fidelidad/jugabilidad)  
-**Evidencia del 2026-12-24:** Motorola Edge 50 Fusion (Android 16) arranca hasta menú, título y gameplay; capturas en `docs/screenshots/` (`launcher.png`, `loading.png`, `logo.png`, `title.png`, `title-los-angeles.png`); runtime `xstart 0x821322B8`, Vulkan y AAudio OK. El README (`7542617`) corrigió la medición: ~45–52 FPS reales presentados (HUD del bucle marcaba ~60; picos de frametime ~150 ms en título).
+**Evidencia del 2026-12-24:** Motorola Edge 50 Fusion (Android 16) arranca hasta menú, título y gameplay; capturas en `docs/screenshots/` (`launcher.webp`, `loading.webp`, `logo.webp`, `title.webp`, `title-los-angeles.webp`); runtime `xstart 0x821322B8`, Vulkan y AAudio OK. El README (`7542617`) corrigió la medición: ~45–52 FPS reales presentados (HUD del bucle marcaba ~60; picos de frametime ~150 ms en título).
 
 ---
 
