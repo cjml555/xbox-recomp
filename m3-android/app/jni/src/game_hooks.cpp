@@ -48,6 +48,16 @@ REXCVAR_DEFINE_BOOL(mcla_no_ambient_spawn, false, "MCLA",
 REXCVAR_DEFINE_UINT32(mcla_traffic_lod_pct, 100, "MCLA",
                       "Distancia de LOD del tráfico en porcentaje (100 = la del juego)");
 
+// Diagnóstico: cada ~2 s vuelca lo que el juego tiene en las zonas ambientales.
+REXCVAR_DEFINE_BOOL(mcla_ambient_probe, false, "MCLA",
+                    "Volcar las zonas ambientales (densidades y compuertas) al log");
+
+// Densidad ambiental de las zonas (peatones, aparcados, tráfico), en porcentaje
+// sobre lo que trae el juego. 100 no toca nada; por encima hay más gente y más
+// coches, por debajo menos.
+REXCVAR_DEFINE_UINT32(mcla_ambient_density_pct, 100, "MCLA",
+                      "Densidad ambiental en porcentaje (100 = la del juego)");
+
 // Logs each stub hook name at most once. Stub hooks are called from the guest
 // hot path (sometimes every frame); a plain SDL_Log here floods logcat and
 // hides real diagnostics. This keeps a one-line "stub installed" trace per hook.
@@ -3062,10 +3072,89 @@ static void MclaApplyAmbientSpawnGates() {
     any_forced = close;
 }
 
+// Densidad ambiental: multiplica las densidades de las 31 zonas del gestor
+// (peatones, coches aparcados y el factor del tráfico a baja y alta velocidad).
+// Se aplica sobre el valor que tenía el juego, capturado la primera vez, para no
+// componer multiplicaciones frame a frame; a 100 % no se toca nada.
+// Es la parte de densidad del parche de mundo de LAReComp (world_tuning.cpp).
+static constexpr uint32_t kAmbientManagerPtr = 0x8286D8E4u;
+static constexpr uint32_t kAmbientZoneBase = 225904u;
+static constexpr uint32_t kAmbientZoneStride = 5936u;
+static constexpr uint32_t kAmbientZoneCount = 31u;
+// Campo + su desplazamiento dentro de la zona.
+static constexpr uint32_t kDensityFields[4] = {92u, 152u, 132u, 136u};  // peatón, aparcado, baja, alta
+static float g_density_stock[kAmbientZoneCount][4];
+static bool g_density_captured[kAmbientZoneCount] = {};
+static uint32_t g_density_last_pct = 100;
+
+static void MclaApplyAmbientDensity() {
+    const uint32_t pct = REXCVAR_GET(mcla_ambient_density_pct);
+    static float applied_scale = 1.0f;
+    const float target_scale = (pct == 100) ? 1.0f : float(pct) / 100.0f;
+    if (target_scale == 1.0f && applied_scale == 1.0f) return;
+    uint8_t* base = mcla::GetMembase();
+    if (!base) return;
+    const uint32_t manager = mcla::ReadGuestBE32(kAmbientManagerPtr);
+    if (!manager) return;
+    if (pct != g_density_last_pct) {
+        g_density_last_pct = pct;
+        SDL_Log("[MCLA_Ambient] densidad ambiental al %u %%", pct);
+    }
+    for (uint32_t i = 0; i < kAmbientZoneCount; ++i) {
+        const uint32_t z = manager + kAmbientZoneBase + i * kAmbientZoneStride;
+        for (uint32_t f = 0; f < 4; ++f) {
+            const uint32_t addr = z + kDensityFields[f];
+            const float current = mcla::ReadGuestBEFloat(addr);
+            if (!g_density_captured[i]) {
+                g_density_stock[i][f] = current;
+            } else if (target_scale != 1.0f && current > g_density_stock[i][f] * 1.01f) {
+                // El juego (o una recarga de tune) escribió otro valor: ese es el
+                // nuevo original, así que la escala no se compone.
+                g_density_stock[i][f] = current;
+            }
+            const float wanted = g_density_stock[i][f] * target_scale;
+            if (current != wanted) {
+                mcla::WriteGuestBEFloat(addr, wanted);
+            }
+        }
+        g_density_captured[i] = true;
+    }
+    applied_scale = target_scale;
+}
+
+// Sonda de diagnóstico: lee lo que el juego tiene de verdad en las zonas
+// ambientales (las mismas que toca el parche de densidad de LAReComp). Sirve
+// para saber si no hay tráfico porque nuestras compuertas lo cierran, o porque
+// el propio juego nunca lo generó.
+static void MclaProbeAmbientZones() {
+    static uint32_t tick = 0;
+    if ((tick++ % 120) != 0) return;
+    constexpr uint32_t kAmbientManagerPtr = 0x8286D8E4u;
+    constexpr uint32_t kAmbientZoneBase = 225904u;
+    constexpr uint32_t kAmbientZoneStride = 5936u;
+    uint8_t* base = mcla::GetMembase();
+    if (!base) return;
+    const uint32_t manager = mcla::ReadGuestBE32(kAmbientManagerPtr);
+    SDL_Log("[MCLA_AmbientProbe] manager=0x%08X permite(tráfico/peatones/aparcados)=%u/%u/%u",
+            manager, base[0x8282A7C8u], base[0x8282A7C9u], base[0x8282A7CAu]);
+    if (!manager) return;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t z = manager + kAmbientZoneBase + i * kAmbientZoneStride;
+        SDL_Log("[MCLA_AmbientProbe] zona %u: spawn=%g unspawn=%g cull=%g peaton=%g "
+                "aparcado=%g dens_baja=%g dens_alta=%g",
+                i, double(mcla::ReadGuestBEFloat(z + 8)), double(mcla::ReadGuestBEFloat(z + 16)),
+                double(mcla::ReadGuestBEFloat(z + 20)), double(mcla::ReadGuestBEFloat(z + 92)),
+                double(mcla::ReadGuestBEFloat(z + 152)), double(mcla::ReadGuestBEFloat(z + 132)),
+                double(mcla::ReadGuestBEFloat(z + 136)));
+    }
+}
+
 // Tick por frame del juego (es donde LARecomp cuelga sus funciones de frame).
 void Patch_DeltaTimePre() {
     MclaApplyShadowPhaseMask();
     MclaApplyAmbientSpawnGates();
+    MclaApplyAmbientDensity();
+    if (REXCVAR_GET(mcla_ambient_probe)) MclaProbeAmbientZones();
 }
 
 void Patch_DevOptionRegistered(rex::ppc::Register& r3) {
