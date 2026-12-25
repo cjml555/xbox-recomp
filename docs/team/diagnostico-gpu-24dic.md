@@ -378,3 +378,37 @@ veredicto (el *paint* de la UI no era la causa del slow motion), así que se rev
 drawers y se deja el pad siempre visible. La captura de juego lo confirma, y de paso valida la
 geometría calculada: el botón A aparece en `(2162, 688)`, exactamente donde decía
 `gamepad_manager.cpp` (2160, 692).
+
+## 13. Compuertas de aparición ambiental y LOD del tráfico (25 dic)
+
+Portados dos parches más de LAReComp, ambos detrás de cvar y apagados por defecto:
+
+- **`mcla_no_ambient_spawn`** — cierra las tres compuertas de aparición (tráfico, peatones y coches
+  aparcados) reescribiéndolas a cero cada frame, con memoria del valor original para restaurarlo
+  (`world_tuning.cpp`, `UpdateSpawnGate`). No manda el mensaje de desaparición: los coches que ya
+  están en la calle siguen hasta salir de la zona, así no se ven teletransportes.
+- **`mcla_traffic_lod_pct`** — escala la distancia de LOD del tráfico (el `f0` que multiplica las
+  distancias en `sub_827902F0`). 100 no toca nada; por debajo, los coches pasan antes a su modelo
+  pobre. `Patch_ScaleTrafficLOD`, que era stub.
+
+**Medido**, mismo protocolo y mismo escenario:
+
+| | tick | act./s | reloj del mundo | draws/frame |
+|---|---|---|---|---|
+| base | 244 ms | 3,5 | 414 ms/s (41 %) | 3.445 |
+| sombras apagadas | 119 ms | 6,0 | 705 ms/s (70 %) | 1.834 |
+| sombras apagadas + sin tráfico | 133 ms | 6,0 | 717 ms/s (72 %) | 1.820 |
+
+**El cierre de aparición no mueve la aguja *en este punto de aparición*** (+1,5 % de reloj, −0,8 % de
+draws: dentro del ruido, y el tick incluso sale algo peor). La explicación es la misma que con la
+distancia de dibujo: aquí no había tráfico a la vista, y los 1.820 draws que quedan son la ciudad
+misma. Para juzgar estos dos parches hay que medir en una calle con coches (y con el coche andando,
+que es cuando el LOD del tráfico entra). Quedan puestos y disponibles; el registro del arranque
+confirma que las tres compuertas se cierran.
+
+El parche de LOD del tráfico (`mcla_traffic_lod_pct`, 100 por defecto) tampoco se ha medido todavía
+por lo mismo: sin coches cerca, la distancia de LOD no cambia nada.
+
+**Lo que sí está claro a estas alturas:** el orden de las palancas. Sombras apagadas: −47 % de draws y
+casi el doble de velocidad de simulación. Todo lo demás que queda (tráfico, LOD, distancia de dibujo)
+depende de la escena y hay que medirlo donde se note.
