@@ -26,6 +26,7 @@ void GamepadManager::Initialize() {
 }
 
 void GamepadManager::Shutdown() {
+    std::lock_guard<std::mutex> lk(m_mutex);
     if (m_gamepad) {
         SDL_CloseGamepad(m_gamepad);
         m_gamepad = nullptr;
@@ -35,8 +36,34 @@ void GamepadManager::Shutdown() {
 }
 
 void GamepadManager::SetDisplaySize(int w, int h) {
-    m_display_width = w > 0 ? w : 2400;
-    m_display_height = h > 0 ? h : 1080;
+    m_display_width.store(w > 0 ? w : 2400, std::memory_order_relaxed);
+    m_display_height.store(h > 0 ? h : 1080, std::memory_order_relaxed);
+}
+
+GamepadState GamepadManager::GetState() const {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_current_state;
+}
+
+bool GamepadManager::IsPhysicalConnected() const {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_current_state.type == GamepadType::Physical;
+}
+
+bool GamepadManager::IsVirtualGamepadVisible() const {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_virtual_gamepad_visible;
+}
+
+void GamepadManager::SetVirtualGamepadVisible(bool visible) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_virtual_gamepad_visible = visible;
+}
+
+void GamepadManager::ToggleVirtualGamepad() {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_virtual_gamepad_visible = !m_virtual_gamepad_visible;
+    LOGI("Virtual gamepad %s", m_virtual_gamepad_visible ? "VISIBLE" : "hidden");
 }
 
 static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
@@ -92,6 +119,7 @@ static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
 }
 
 void GamepadManager::Update() {
+    std::lock_guard<std::mutex> lk(m_mutex);
     // SDL3 only refreshes the gamepad/joystick state when events are pumped
     // or the joysticks are updated. The app's loop may not call SDL_PollEvent
     // every frame, so force the update here: without it the gamepad stays at
@@ -167,6 +195,12 @@ void GamepadManager::FlushExpiredReleases() {
     for (size_t i = 0; i < kZoneCount; ++i) {
         int64_t& deadline = m_release_at_ms[i];
         if (!deadline || now < deadline) continue;
+        // Keep the button latched while the guest has not yet observed the
+        // press, up to the absolute cap from the moment it went down.
+        if (m_latch_pending[i] && !m_press_seen[i] && now < m_press_cap_at_ms[i]) {
+            deadline = std::min(m_press_cap_at_ms[i], now + kPollRetryMs);
+            continue;
+        }
         bool still_held = false;
         for (const auto& t : m_touches) {
             if (t.down && static_cast<size_t>(t.zone) == i) {
@@ -175,9 +209,62 @@ void GamepadManager::FlushExpiredReleases() {
             }
         }
         if (!still_held) {
-            SetZoneButton(m_current_state, static_cast<VirtualZone>(i), false);
+            SetZoneButtonLocked(static_cast<VirtualZone>(i), false);
         }
         deadline = 0;
+        m_latch_pending[i] = false;
+        m_press_seen[i] = false;
+        m_press_cap_at_ms[i] = 0;
+    }
+}
+
+void GamepadManager::QueueReleaseLocked(VirtualZone z) {
+    if (z == VirtualZone::None) return;
+    if (!IsLatchZone(z)) {
+        SetZoneButtonLocked(z, false);
+        return;
+    }
+    QueueKey(z, false);
+    const size_t idx = static_cast<size_t>(z);
+    const int64_t now = NowMs();
+    m_latch_pending[idx] = true;
+    // Hold at least kMinPressMs so a short tap is not lost between polls;
+    // NotifyGuestPoll shortens this as soon as the guest sees the press.
+    m_release_at_ms[idx] = std::max(m_release_at_ms[idx], now + kMinPressMs);
+    if (m_press_cap_at_ms[idx] == 0)
+        m_press_cap_at_ms[idx] = now + kMaxLatchMs;
+}
+
+void GamepadManager::NotifyGuestPoll(uint16_t buttons, uint8_t left_trigger,
+                                     uint8_t right_trigger) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    const int64_t now = NowMs();
+    for (size_t i = 0; i < kZoneCount; ++i) {
+        if (!m_latch_pending[i] || !m_release_at_ms[i]) continue;
+        bool seen = false;
+        switch (static_cast<VirtualZone>(i)) {
+        case VirtualZone::A:         seen = (buttons & rex::input::X_INPUT_GAMEPAD_A) != 0; break;
+        case VirtualZone::B:         seen = (buttons & rex::input::X_INPUT_GAMEPAD_B) != 0; break;
+        case VirtualZone::X:         seen = (buttons & rex::input::X_INPUT_GAMEPAD_X) != 0; break;
+        case VirtualZone::Y:         seen = (buttons & rex::input::X_INPUT_GAMEPAD_Y) != 0; break;
+        case VirtualZone::LB:        seen = (buttons & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) != 0; break;
+        case VirtualZone::RB:        seen = (buttons & rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER) != 0; break;
+        case VirtualZone::View:      seen = (buttons & rex::input::X_INPUT_GAMEPAD_BACK) != 0; break;
+        case VirtualZone::Menu:      seen = (buttons & rex::input::X_INPUT_GAMEPAD_START) != 0; break;
+        case VirtualZone::Guide:     seen = (buttons & rex::input::X_INPUT_GAMEPAD_GUIDE) != 0; break;
+        case VirtualZone::DPadUp:    seen = (buttons & rex::input::X_INPUT_GAMEPAD_DPAD_UP) != 0; break;
+        case VirtualZone::DPadDown:  seen = (buttons & rex::input::X_INPUT_GAMEPAD_DPAD_DOWN) != 0; break;
+        case VirtualZone::DPadLeft:  seen = (buttons & rex::input::X_INPUT_GAMEPAD_DPAD_LEFT) != 0; break;
+        case VirtualZone::DPadRight: seen = (buttons & rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT) != 0; break;
+        case VirtualZone::LT:        seen = left_trigger >= 128; break;
+        case VirtualZone::RT:        seen = right_trigger >= 128; break;
+        default: break;
+        }
+        if (seen) {
+            m_press_seen[i] = true;
+            const int64_t shortly = now + kReleaseAfterSeenMs;
+            if (shortly < m_release_at_ms[i]) m_release_at_ms[i] = shortly;
+        }
     }
 }
 
@@ -214,6 +301,11 @@ void GamepadManager::ClearButtons() {
     m_current_state.right_trigger = 0.0f;
     m_current_state.left_motor = 0.0f;
     m_current_state.right_motor = 0.0f;
+    m_release_at_ms.fill(0);
+    m_press_cap_at_ms.fill(0);
+    m_latch_pending.fill(false);
+    m_press_seen.fill(false);
+    m_zone_pressed.fill(false);
 }
 
 static bool IsLatchZone(VirtualZone z) {
@@ -246,7 +338,29 @@ static bool SetZoneButton(GamepadState& s, VirtualZone z, bool on) {
     }
 }
 
+bool GamepadManager::SetZoneButtonLocked(VirtualZone z, bool on) {
+    if (!IsLatchZone(z)) return SetZoneButton(m_current_state, z, on);
+    const size_t idx = static_cast<size_t>(z);
+    m_zone_pressed[idx] = on;
+    // D-pad arms on the same axis share one X_INPUT bit; derive the axis from
+    // both directions so releasing one never clears the other while it is held.
+    if (z == VirtualZone::DPadUp || z == VirtualZone::DPadDown) {
+        m_current_state.dpad_y =
+            (m_zone_pressed[static_cast<size_t>(VirtualZone::DPadUp)] ? 1 : 0) -
+            (m_zone_pressed[static_cast<size_t>(VirtualZone::DPadDown)] ? 1 : 0);
+        return true;
+    }
+    if (z == VirtualZone::DPadLeft || z == VirtualZone::DPadRight) {
+        m_current_state.dpad_x =
+            (m_zone_pressed[static_cast<size_t>(VirtualZone::DPadRight)] ? 1 : 0) -
+            (m_zone_pressed[static_cast<size_t>(VirtualZone::DPadLeft)] ? 1 : 0);
+        return true;
+    }
+    return SetZoneButton(m_current_state, z, on);
+}
+
 void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
+    std::lock_guard<std::mutex> lk(m_mutex);
     __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH", "feed id=%d down=%d x=%.0f y=%.0f",
                         pointer_id, down ? 1 : 0, x, y);
     int slot = -1;
@@ -265,40 +379,31 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
     VirtualTouch& t = m_touches[slot];
 
     if (down) {
-        // Releasing any button this slot previously owned, in case it moved.
-        if (t.zone != VirtualZone::None) {
-            if (IsLatchZone(t.zone)) {
-                int64_t& prev_deadline = m_release_at_ms[static_cast<size_t>(t.zone)];
-                if (!prev_deadline) prev_deadline = NowMs() + kMinPressMs;
-            } else {
-                SetZoneButton(m_current_state, t.zone, false);
-            }
-        }
+        // Release any button this slot previously owned, in case it moved.
+        QueueReleaseLocked(t.zone);
         t.pointer_id = pointer_id;
         t.x = x;
         t.y = y;
         t.down = true;
-        VirtualZone z = HitTest(x, y);
+        VirtualZone z = HitTestInternal(x, y);
         t.zone = z;
         if (IsLatchZone(z)) {
-            m_release_at_ms[static_cast<size_t>(z)] = 0;  // cancel a pending auto-release
+            const size_t idx = static_cast<size_t>(z);
+            const int64_t now = NowMs();
+            m_release_at_ms[idx] = 0;  // cancel a pending auto-release
+            m_latch_pending[idx] = false;
+            m_press_seen[idx] = false;
+            m_press_cap_at_ms[idx] = now + kMaxLatchMs;
         }
         if (z != VirtualZone::None && z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
             __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
                                 "down zone=%d t=(%.0f,%.0f)", (int)z, x, y);
-        // Latch the button immediately — persists until this pointer lifts.
-        SetZoneButton(m_current_state, z, true);
+        // Latch the button immediately — persists until this pointer lifts and
+        // the guest observes it (or the cap expires).
+        SetZoneButtonLocked(z, true);
         QueueKey(z, true);
     } else {
-        // Lift: keep latching buttons down for at least kMinPressMs so the
-        // guest (which polls slowly under load) cannot miss a quick tap.
-        if (IsLatchZone(t.zone)) {
-            QueueKey(t.zone, false);
-            int64_t& deadline = m_release_at_ms[static_cast<size_t>(t.zone)];
-            if (!deadline) deadline = NowMs() + kMinPressMs;
-        } else if (t.zone != VirtualZone::None) {
-            SetZoneButton(m_current_state, t.zone, false);
-        }
+        QueueReleaseLocked(t.zone);
         t.pointer_id = -1;
         t.x = 0.f; t.y = 0.f;
         t.down = false;
@@ -307,6 +412,7 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
 }
 
 void GamepadManager::MoveTouch(int pointer_id, float x, float y) {
+    std::lock_guard<std::mutex> lk(m_mutex);
     // ACTION_MOVE is not a lift. Only refresh the pointer position: the
     // stick/D-pad state is recomputed from it by UpdateVirtualState(), and the
     // latch button this pointer owns stays down until it actually lifts.
@@ -379,10 +485,10 @@ VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
     if (htc < 6) { htc++;
       __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
                           "hit x=%.0f y=%.0f vis=%d dw=%d dh=%d", sx, sy,
-                          m_virtual_gamepad_visible ? 1 : 0, m_display_width,
-                          m_display_height);
+                          m_virtual_gamepad_visible ? 1 : 0, m_display_width.load(),
+                          m_display_height.load());
     }
-    if (m_display_width <= 0 || m_display_height <= 0)
+    if (m_display_width.load() <= 0 || m_display_height.load() <= 0)
         return VirtualZone::None;
 
     const VirtualPadLayout L = GetLayout();
@@ -428,6 +534,7 @@ VirtualZone GamepadManager::HitTest(float sx, float sy) const {
     // Input only comes from the virtual pad while no physical controller is
     // present. When a physical pad is connected, touches must not feed the
     // virtual button state even if the layout geometry matches.
+    std::lock_guard<std::mutex> lk(m_mutex);
     if (m_current_state.type == GamepadType::Physical)
         return VirtualZone::None;
     return HitTestInternal(sx, sy);
@@ -466,10 +573,13 @@ static uint16_t ZoneVirtualKey(VirtualZone z) {
 
 void GamepadManager::QueueKey(VirtualZone zone, bool down) {
     const uint16_t vk = ZoneVirtualKey(zone);
-    if (vk && m_pending_keys.size() < 64) m_pending_keys.push_back({vk, down});
+    if (!vk) return;
+    std::lock_guard<std::mutex> lk(m_key_mutex);
+    if (m_pending_keys.size() < 64) m_pending_keys.push_back({vk, down});
 }
 
 bool GamepadManager::PopKey(PendingKey& out) {
+    std::lock_guard<std::mutex> lk(m_key_mutex);
     if (m_pending_keys.empty()) return false;
     out = m_pending_keys.front();
     m_pending_keys.pop_front();
@@ -487,7 +597,7 @@ void GamepadManager::UpdateVirtualState() {
         if (t.pointer_id < 0 || !t.down) continue;
         float tx = t.x, ty = t.y;
 
-        VirtualZone z = HitTest(tx, ty);
+        VirtualZone z = HitTestInternal(tx, ty);
         if (z == VirtualZone::None) continue;
         if (z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
           __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
@@ -572,30 +682,29 @@ void GamepadManager::UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& sta
     }
 }
 
-void GamepadManager::ToggleVirtualGamepad() {
-    m_virtual_gamepad_visible = !m_virtual_gamepad_visible;
-    LOGI("Virtual gamepad %s", m_virtual_gamepad_visible ? "VISIBLE" : "hidden");
-}
-
-void GamepadManager::SetVirtualGamepadVisible(bool visible) {
-    m_virtual_gamepad_visible = visible;
-}
-
 bool GamepadManager::IsPressed(SDL_Scancode key) const {
+    const GamepadState s = GetState();
     switch (key) {
-        case SDL_SCANCODE_W: return m_current_state.left_y > 0.5f;
-        case SDL_SCANCODE_S: return m_current_state.left_y < -0.5f;
-        case SDL_SCANCODE_A: return m_current_state.left_x < -0.5f;
-        case SDL_SCANCODE_D: return m_current_state.left_x > 0.5f;
-        case SDL_SCANCODE_UP:    return m_current_state.dpad_y > 0;
-        case SDL_SCANCODE_DOWN:  return m_current_state.dpad_y < 0;
-        case SDL_SCANCODE_LEFT:  return m_current_state.dpad_x < 0;
-        case SDL_SCANCODE_RIGHT: return m_current_state.dpad_x > 0;
+        case SDL_SCANCODE_W: return s.left_y > 0.5f;
+        case SDL_SCANCODE_S: return s.left_y < -0.5f;
+        case SDL_SCANCODE_A: return s.left_x < -0.5f;
+        case SDL_SCANCODE_D: return s.left_x > 0.5f;
+        case SDL_SCANCODE_UP:    return s.dpad_y > 0;
+        case SDL_SCANCODE_DOWN:  return s.dpad_y < 0;
+        case SDL_SCANCODE_LEFT:  return s.dpad_x < 0;
+        case SDL_SCANCODE_RIGHT: return s.dpad_x > 0;
         default: return false;
     }
 }
 
 void GamepadManager::SetVibration(float left, float right) {
+    if (!GetConfig().vibration_enabled || !GetConfig().use_gamepad) {
+        left = 0.0f;
+        right = 0.0f;
+    }
+    left  = std::clamp(left,  0.0f, 1.0f);
+    right = std::clamp(right, 0.0f, 1.0f);
+    std::lock_guard<std::mutex> lk(m_mutex);
     m_current_state.left_motor  = left;
     m_current_state.right_motor = right;
 

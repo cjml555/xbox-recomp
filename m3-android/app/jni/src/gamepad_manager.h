@@ -5,10 +5,13 @@
 
 #include <android/log.h>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -17,9 +20,9 @@
 #include <rex/input/input_system.h>
 #include <rex/system/xtypes.h>
 
-namespace mcla {
+#include "config.h"
 
-struct VirtualPadConfig;
+namespace mcla {
 
 using rex::X_RESULT;
 using rex::X_STATUS;
@@ -123,13 +126,19 @@ public:
     void Shutdown();
     void Update();
 
-    // Accessors
-    const GamepadState& GetState() const { return m_current_state; }
-    bool IsPhysicalConnected() const { return m_current_state.type == GamepadType::Physical; }
+    // Accessors — GetState returns an atomic snapshot because the guest input
+    // thread reads it while the UI thread writes touches and the game thread
+    // calls Update().
+    GamepadState GetState() const;
+    bool IsPhysicalConnected() const;
+    // Called by MclaInputDriver::GetDeviceState with the buttons/triggers the
+    // guest actually observed, so a latched press can be released as soon as
+    // it has been seen (instead of waiting for a fixed multi-second timeout).
+    void NotifyGuestPoll(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger);
 
     // Virtual gamepad
     void ToggleVirtualGamepad();
-    bool IsVirtualGamepadVisible() const { return m_virtual_gamepad_visible; }
+    bool IsVirtualGamepadVisible() const;
     void SetVirtualGamepadVisible(bool visible);
 
     // Touch input from JNI (surface-pixel coords).
@@ -156,6 +165,10 @@ public:
     void SetVibration(float left, float right);
 
 private:
+    // Protects every field read by the guest input thread / UI thread / game
+    // thread. Public methods lock around their reads and writes; private
+    // helpers ending in Locked assume the lock is already held.
+    mutable std::mutex m_mutex;
     GamepadState m_current_state;
     bool m_initialized = false;
     bool m_virtual_gamepad_visible = false;
@@ -169,22 +182,31 @@ private:
     bool m_physical_active = false;
 
     std::array<VirtualTouch, 8> m_touches;
-    // The guest input thread is starved under load: on the Motorola it polls
-    // XamInputGetState only every ~3 s. Keep latched buttons down long enough
-    // for at least one full poll to observe the edge.
-    static constexpr int64_t kMinPressMs = 4000;
+    // Button latches stay down after lift only until the guest polls at least
+    // once (NotifyGuestPoll), with a hard cap for the case where it never
+    // polls. This keeps quick taps visible without 4 s of sticky controls.
+    static constexpr int64_t kMinPressMs = 250;
+    static constexpr int64_t kMaxLatchMs = 3000;
+    static constexpr int64_t kReleaseAfterSeenMs = 80;
+    static constexpr int64_t kPollRetryMs = 250;
     static constexpr size_t kZoneCount = static_cast<size_t>(VirtualZone::DPadRight) + 1;
     std::array<int64_t, kZoneCount> m_release_at_ms{};
+    std::array<int64_t, kZoneCount> m_press_cap_at_ms{};
+    std::array<bool, kZoneCount> m_latch_pending{};
+    std::array<bool, kZoneCount> m_press_seen{};
+    std::array<bool, kZoneCount> m_zone_pressed{};
     static int64_t NowMs();
 
-    int m_display_width = 0;
-    int m_display_height = 0;
+    std::atomic<int> m_display_width{0};
+    std::atomic<int> m_display_height{0};
 
     void UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& state);
     void UpdateVirtualState();
     void FlushExpiredReleases();
     void ClearState();
     void ClearButtons();
+    void QueueReleaseLocked(VirtualZone z);
+    bool SetZoneButtonLocked(VirtualZone z, bool on);
     VirtualZone HitTestInternal(float sx, float sy) const;
 
  public:
@@ -193,6 +215,9 @@ private:
     bool PopKey(PendingKey& out);
 
  private:
+    // Separate mutex so QueueKey/PopKey can be called from inside FeedTouch
+    // (which already holds m_mutex) without deadlocking.
+    std::mutex m_key_mutex;
     std::deque<PendingKey> m_pending_keys;
 };
 
@@ -244,17 +269,19 @@ class MclaInputDriver final : public rex::input::InputDriver {
     if (id != kMclaDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
     if (!out_state) return X_ERROR_SUCCESS;
     std::memset(out_state, 0, sizeof(*out_state));
+    if (!GetConfig().use_gamepad) return X_ERROR_SUCCESS;
 
-    static uint32_t packet = 1;
-    const auto& s = GetGamepadManager().GetState();
+    static std::atomic<uint32_t> packet{1};
+    const auto s = GetGamepadManager().GetState();
+    const float sens = std::clamp(GetConfig().gamepad_sensitivity, 0.25f, 3.0f);
 
-    static uint32_t polls = 0;
-    static uint16_t last_buttons = 0xFFFF;
-    if (++polls % 5 == 0 || polls <= 3)
+    static std::atomic<uint32_t> polls{0};
+    static std::atomic<uint16_t> last_buttons{0xFFFF};
+    const uint32_t poll_no = polls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (poll_no % 5 == 0 || poll_no <= 3)
       __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
-                          "GetDeviceState #%u id=%llu s.a=%d", polls,
+                          "GetDeviceState #%u id=%llu s.a=%d", poll_no,
                           (unsigned long long)id, s.a ? 1 : 0);
-    (void)last_buttons;
 
     uint16_t buttons = 0;
     if (s.a)       buttons |= rex::input::X_INPUT_GAMEPAD_A;
@@ -273,27 +300,39 @@ class MclaInputDriver final : public rex::input::InputDriver {
     if (s.dpad_x < 0)  buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_LEFT;
     if (s.dpad_x > 0)  buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT;
 
-    out_state->packet_number = packet++;
+    out_state->packet_number = packet.fetch_add(1, std::memory_order_relaxed);
     out_state->gamepad.buttons = buttons;
-    if (buttons != last_buttons) {
+    uint16_t prev_buttons = last_buttons.exchange(buttons, std::memory_order_relaxed);
+    if (buttons != prev_buttons) {
       __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
                           "BTN_CHANGE buttons=0x%04X", buttons);
-      last_buttons = buttons;
     }
     out_state->gamepad.left_trigger =
         static_cast<uint8_t>(s.left_trigger * 255.0f);
     out_state->gamepad.right_trigger =
         static_cast<uint8_t>(s.right_trigger * 255.0f);
-    out_state->gamepad.thumb_lx = static_cast<int16_t>(s.left_x * 32767.0f);
-    out_state->gamepad.thumb_ly = static_cast<int16_t>(-s.left_y * 32767.0f);
-    out_state->gamepad.thumb_rx = static_cast<int16_t>(s.right_x * 32767.0f);
-    out_state->gamepad.thumb_ry = static_cast<int16_t>(-s.right_y * 32767.0f);
+    out_state->gamepad.thumb_lx =
+        static_cast<int16_t>(std::clamp(s.left_x * sens, -1.0f, 1.0f) * 32767.0f);
+    out_state->gamepad.thumb_ly =
+        static_cast<int16_t>(std::clamp(-s.left_y * sens, -1.0f, 1.0f) * 32767.0f);
+    out_state->gamepad.thumb_rx =
+        static_cast<int16_t>(std::clamp(s.right_x * sens, -1.0f, 1.0f) * 32767.0f);
+    out_state->gamepad.thumb_ry =
+        static_cast<int16_t>(std::clamp(-s.right_y * sens, -1.0f, 1.0f) * 32767.0f);
+    GetGamepadManager().NotifyGuestPoll(out_state->gamepad.buttons,
+                                        out_state->gamepad.left_trigger,
+                                        out_state->gamepad.right_trigger);
     return X_ERROR_SUCCESS;
   }
 
   rex::X_RESULT SetDeviceVibration(rex::input::DeviceId id,
                                           rex::input::X_INPUT_VIBRATION* vibration) override {
     if (id != kMclaDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
+    if (vibration) {
+      GetGamepadManager().SetVibration(
+          static_cast<float>(vibration->left_motor_speed) / 65535.0f,
+          static_cast<float>(vibration->right_motor_speed) / 65535.0f);
+    }
     return X_ERROR_SUCCESS;
   }
 
@@ -302,6 +341,11 @@ class MclaInputDriver final : public rex::input::InputDriver {
     if (id != kMclaDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
     if (!out_keystroke) return X_ERROR_BAD_ARGUMENTS;
     GamepadManager::PendingKey key;
+    if (!GetConfig().use_gamepad) {
+        // Drain queued keystrokes so re-enabling the pad does not replay them.
+        while (GetGamepadManager().PopKey(key)) {}
+        return X_ERROR_EMPTY;
+    }
     if (!GetGamepadManager().PopKey(key)) return X_ERROR_EMPTY;
     out_keystroke->virtual_key = key.vk;
     out_keystroke->unicode = 0;
