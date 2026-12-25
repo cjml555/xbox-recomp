@@ -73,6 +73,11 @@ struct Config {
     // render, que es el cuello medido (docs/team/diagnostico-gpu-24dic.md).
     int resolution_width = 1280;
     int resolution_height = 720;
+    // Aspecto del encuadre: 0 = el 16:9 del juego; si no, el aspecto a usar
+    // (2.2222 = 20:9, el del panel). El ancho de la resolución interna sale de
+    // aquí y los cuatro sitios del juego que traen el 16:9 a fuego reciben este
+    // número: el encuadre se abre a los lados sin tocar el ángulo vertical.
+    float screen_aspect = 0.0f;
     bool vsync = true;
     // Frame pace cap for the game loop; 0 = uncapped. 60 keeps heat and one-core
     // saturation in check on phones while still feeling smooth.

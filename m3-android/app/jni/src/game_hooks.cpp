@@ -1106,23 +1106,30 @@ bool Patch_60FPS_Byte(rex::ppc::Register& r11) {
     return false;
 }
 
+// Aspecto del encuadre: se definen junto a Patch_ScreenSize, al final del
+// fichero; los sitios del 16:9 del juego los usan mucho antes.
+static double ScreenAspectInForce();
+static bool WantsWideScreen();
+
 bool Patch_AspectRatio_82214BB8(rex::ppc::Register& f10) {
-    (void)f10;
-    LogStubOnce("Patch_AspectRatio_82214BB8");
-    return false;
+    if (!WantsWideScreen()) return false;
+    f10.f64 = ScreenAspectInForce();
+    return true;
 }
 
+// Viewport ortográfico del espejo retrovisor: su ancho es la altura (f30) por
+// el aspecto (f0), así que con el encuadre ancho el espejo crece con él.
 bool Patch_AspectRatio_82233EB4(rex::ppc::Register& f0, rex::ppc::Register& f30) {
-    (void)f0;
     (void)f30;
-    LogStubOnce("Patch_AspectRatio_82233EB4");
-    return false;
+    if (!WantsWideScreen()) return false;
+    f0.f64 = ScreenAspectInForce();
+    return true;
 }
 
 bool Patch_AspectRatio_8223E5E0(rex::ppc::Register& f13) {
-    (void)f13;
-    LogStubOnce("Patch_AspectRatio_8223E5E0");
-    return false;
+    if (!WantsWideScreen()) return false;
+    f13.f64 = ScreenAspectInForce();
+    return true;
 }
 
 bool Patch_AspectRatio_822C0918(rex::ppc::Register& f0) {
@@ -1131,11 +1138,17 @@ bool Patch_AspectRatio_822C0918(rex::ppc::Register& f0) {
     return false;
 }
 
+// sub_822E5E10, el constructor de cámaras: f12 es el aspecto antes de su mezcla
+// y f30 el ángulo vertical en grados. El ancho crece solo (Hor+): f30 no se toca.
 bool Patch_AspectRatio_822E5E68(rex::ppc::Register& f12, rex::ppc::Register& f30) {
-    (void)f12;
     (void)f30;
-    LogStubOnce("Patch_AspectRatio_822E5E68");
-    return false;
+    if (!WantsWideScreen()) return false;
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) == 0) {
+        SDL_Log("[MCLA_Aspect] encuadre %.4f:1 (16:9 = %.4f)", ScreenAspectInForce(), 16.0 / 9.0);
+    }
+    f12.f64 = ScreenAspectInForce();
+    return true;
 }
 
 bool Patch_BypassContentCheck(rex::ppc::Register& r3, rex::ppc::Register& r4, rex::ppc::Register& r5) {
@@ -2395,10 +2408,42 @@ static void EnforceFrameLimit() {
 // resolución interna de la configuración: el juego dibuja a ese tamaño y el
 // presenter escala al panel. Es la palanca directa contra el coste por pase de
 // render medido (1.243 pases por frame cargando y guardando 720p cada uno).
+// ── Aspecto del encuadre ───────────────────────────────────────────────────
+// El juego trae el 16:9 metido a fuego en cuatro sitios (el constructor de
+// cámaras de sub_822E5E10 y tres viewports/ratios) más el ángulo vertical de
+// las cinemáticas. Con screen_aspect se les da el aspecto pedido: el encuadre se
+// abre a los lados (Hor+) sin tocar el ángulo vertical, y el tamaño de pantalla
+// del guest sale del mismo número, así que el render target ya nace más ancho.
+// Un aspecto MÁS ALTO que 16:9 (Vert+) no está soportado: sólo ensancha.
+static double ScreenAspectInForce() {
+    const float a = mcla::GetConfig().screen_aspect;
+    return (a > 1.0f && a < 4.0f) ? static_cast<double>(a) : (16.0 / 9.0);
+}
+static bool WantsWideScreen() {
+    return ScreenAspectInForce() > (16.0 / 9.0) + 1e-4;
+}
+
 void Patch_ScreenSize(rex::ppc::Register& w, rex::ppc::Register& h) {
     const mcla::Config& cfg = mcla::GetConfig();
-    uint32_t rw = static_cast<uint32_t>(std::clamp(cfg.resolution_width, 320, 3840));
-    uint32_t rh = static_cast<uint32_t>(std::clamp(cfg.resolution_height, 180, 2160));
+    // El juego se topa él solo en 1280x720 al fijar el tamaño de pantalla y no
+    // admite más: forzando 1600x720 el guest se cae con un acceso a 0x14 dentro
+    // de sub_82305230. Así que el tope se respeta aquí, pase lo que pase en la
+    // configuración (el deslizador llega a 1920 y no debe poder reventarlo).
+    uint32_t rw = static_cast<uint32_t>(std::clamp(cfg.resolution_width, 320, 1280));
+    uint32_t rh = static_cast<uint32_t>(std::clamp(cfg.resolution_height, 180, 720));
+    if (WantsWideScreen()) {
+        // El juego no sale de su propio tope de 1280 de ancho (lo comprueba él
+        // mismo al fijar el tamaño de pantalla), así que con un encuadre más
+        // ancho que 16:9 se baja la ALTURA para caber: 1280 / 2,2222 = 576.
+        // Medido: ensanchar el objetivo por encima de 1280 revienta al guest
+        // (lectura de 0x14 en sub_82305230). Con 1280x576 el panel se llena sin
+        // recortar nada y el FOV vertical sigue siendo el del juego.
+        rw = std::min<uint32_t>(rw, 1280u);
+        rh = static_cast<uint32_t>(std::lround(static_cast<double>(rw) / ScreenAspectInForce()));
+        if (rh > 720u) {
+            rh = 720u;
+        }
+    }
     rw = (rw + 7u) & ~7u;  // múltiplo de 8: el tiling y las superficies lo agradecen
     rh = (rh + 7u) & ~7u;
     static uint32_t logged_w = 0, logged_h = 0;
@@ -2640,9 +2685,13 @@ void Patch_BypassVehicleDLC(rex::ppc::Register& r30) {
     LogStubOnce("Patch_BypassVehicleDLC");
 }
 
+// Cinemáticas del motor: el ángulo vertical se saca dividiendo el horizontal
+// por el aspecto del viewport. Con el encuadre ancho esa división acercaría la
+// imagen; se le da el 16:9 del juego para que el encuadre vertical sea el suyo y
+// el ancho muestre más a los lados.
 void Patch_CutsceneFovAspect_822C04E8(rex::ppc::Register& f1) {
-    (void)f1;
-    LogStubOnce("Patch_CutsceneFovAspect_822C04E8");
+    if (!WantsWideScreen()) return;
+    f1.f64 = 16.0 / 9.0;
 }
 
 void Patch_DebugCam(rex::ppc::Register& r3) {
