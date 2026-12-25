@@ -1,5 +1,7 @@
 # UI/UX y configuración — MCLA Android (ARM64)
 
+> **📌 Borrador histórico (snapshot · 24 dic 2026):** especificación propuesta para decisión del administrador; contradicciones y cifras en ella ya fueron resueltas en `HEAD`. **Estado vigente:** `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md`.
+
 | Campo | Valor |
 |---|---|
 | Documento | Especificación de interfaz, experiencia de usuario y configuración |

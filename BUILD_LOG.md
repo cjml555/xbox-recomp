@@ -1,5 +1,7 @@
 # Registro de Builds
 
+> **📌 Documento histórico (snapshot · hasta 21 dic 2026):** registraba los builds hasta esa fecha; no incluye los avances posteriores de M4/M5 ni los tamaños actuales del APK. **Estado vigente:** `README.md`, `PROGRESS.md`, `docs/team/coder-build.md`.
+
 Historial de intentos de build, configuraciones y resultados.
 
 ---
