@@ -5,6 +5,7 @@
 
 #include "game_hooks.h"
 #include "config.h"
+#include "gamepad_manager.h"
 #include "guest_memory.h"
 #include <SDL3/SDL.h>
 #include <rex/runtime.h>
@@ -13,6 +14,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/chrono/clock.h>
 #include <rex/system/thread_state.h>
+#include <array>
 #include <atomic>
 #include <algorithm>
 #include <cstdio>
@@ -55,6 +57,256 @@ static void LogStubOnce(const char* name) {
     std::lock_guard<std::mutex> lk(m);
     if (seen.emplace(name).second) {
         SDL_Log("[Stub] %s (no-op on Android)", name);
+    }
+}
+
+// ── Android guest input bridge ─────────────────────────────────────────────
+// Addresses and register roles come from m2-codegen/larecomp_config.toml and
+// the LARecomp reference (src/mc_engine/keyboard_native.cpp,
+// src/mc_engine/hooks/script_input.cpp). The guest's ioMapper reads
+// byte_82905538[256] (published from byte_82905738[256] by sub_82614C70) for
+// type-0 keyboard entries, and each pad record at 0x82905388 + 64 * padIndex
+// holds a 32-bit button mask at +8. Android key events are fed through
+// FeedGuestKey() from jni_bridge.cpp; GamepadManager supplies the virtual /
+// physical pad state.
+
+namespace {
+
+constexpr uint32_t kGuestVkToScancode = 0x82825050u;  // byte_82825050[256]
+constexpr uint32_t kGuestKeysPending = 0x82905738u;   // byte_82905738[256]
+constexpr uint32_t kGuestPadBase = 0x82905388u;       // 0x82905388 + 64 * pad
+constexpr uint32_t kGuestPadBits = 8u;                // +8: button mask
+constexpr uint32_t kGuestScriptThread = 0x828DA3BCu;  // scrThread::Run thread
+constexpr uint32_t kGuestScriptThreadPc = 16u;
+
+// Guest heap range (same as LARecomp's HeapPtr): the Xbox 360 heap is not
+// confined to the XEX image range checked by mcla::IsGuestPtr().
+bool GuestHeapPtr(uint32_t ea) { return ea >= 0x40000000u && ea < 0xE0000000u; }
+
+// Guest pad button bits (rage's mask, NOT XInput's bit order).
+constexpr uint32_t kPadLT = 0x0001u, kPadRT = 0x0002u;
+constexpr uint32_t kPadLB = 0x0004u, kPadRB = 0x0008u;
+constexpr uint32_t kPadY = 0x0010u, kPadB = 0x0020u, kPadA = 0x0040u, kPadX = 0x0080u;
+constexpr uint32_t kPadBack = 0x0100u, kPadLThumb = 0x0200u, kPadRThumb = 0x0400u;
+constexpr uint32_t kPadStart = 0x0800u;
+constexpr uint32_t kPadUp = 0x1000u, kPadRight = 0x2000u, kPadDown = 0x4000u, kPadLeft = 0x8000u;
+
+// Windows VK codes for the Android keys MapAndroidKey() accepts.
+constexpr uint16_t kVkUp = 0x26u, kVkDown = 0x28u, kVkLeft = 0x25u, kVkRight = 0x27u;
+constexpr uint16_t kVkReturn = 0x0Du, kVkEscape = 0x1Bu;
+constexpr uint16_t kVkLShift = 0xA0u, kVkRShift = 0xA1u;
+
+uint8_t DefaultScancode(uint16_t vk) {
+    switch (vk) {
+        case kVkUp: return 0x48;
+        case kVkDown: return 0x50;
+        case kVkLeft: return 0x4B;
+        case kVkRight: return 0x4D;
+        case kVkReturn: return 0x1C;
+        case kVkEscape: return 0x01;
+        case kVkLShift:
+        case kVkRShift: return 0x2A;
+        default: return 0;
+    }
+}
+
+uint8_t GuestScancode(uint16_t vk) {
+    if (vk >= 256) return 0;
+    const uint8_t mapped = mcla::ReadGuestU8(kGuestVkToScancode + vk);
+    return mapped ? mapped : DefaultScancode(vk);
+}
+
+struct GuestKeyLatch {
+    std::mutex mutex;
+    std::array<uint8_t, 256> held{};
+    std::array<uint8_t, 256> tap{};       // down since the last poll (survives quick taps)
+    std::array<uint8_t, 256> published{}; // last value written to byte_82905738
+    std::array<uint8_t, 256> just{};      // went down in this poll (for key capture)
+};
+
+GuestKeyLatch& GetGuestKeyLatch() {
+    static GuestKeyLatch latch;
+    return latch;
+}
+
+std::atomic<bool> g_game_entered{false};
+
+// Publish the held keys and taps into the guest's pending-key table. Called
+// from Hook_KeyboardFeed just before sub_82614C70 copies it for the ioMapper.
+void PublishGuestKeys(uint8_t* base) {
+    auto& k = GetGuestKeyLatch();
+    std::lock_guard<std::mutex> lk(k.mutex);
+    for (uint8_t& j : k.just) j = 0;
+    std::array<bool, 256> now{};
+    for (uint16_t vk = 1; vk < 256; ++vk) {
+        if (!k.held[vk] && !k.tap[vk]) continue;
+        k.tap[vk] = 0;
+        const uint8_t sc = GuestScancode(vk);
+        if (sc) now[sc] = true;
+    }
+    for (int sc = 1; sc < 256; ++sc) {
+        const bool down = now[sc];
+        if (down && !k.published[sc]) k.just[sc] = 1;
+        if (down != (k.published[sc] != 0)) {
+            base[kGuestKeysPending + sc] = down ? 0x80 : 0;
+            k.published[sc] = down ? 1 : 0;
+        }
+    }
+}
+
+// Menu key bits contributed by the host keyboard before the game is entered:
+// title/sign-in screens read the raw pad bits instead of a UI mapper.
+uint32_t HostMenuKeyBits() {
+    uint32_t bits = 0;
+    const auto& k = GetGuestKeyLatch();
+    std::lock_guard<std::mutex> lk(k.mutex);
+    auto pressed = [&](uint16_t vk) { return k.held[vk] || k.tap[vk]; };
+    if (pressed(kVkReturn)) bits |= kPadA;
+    if (pressed(kVkEscape)) bits |= kPadB;
+    if (pressed(kVkUp)) bits |= kPadUp;
+    if (pressed(kVkDown)) bits |= kPadDown;
+    if (pressed(kVkLeft)) bits |= kPadLeft;
+    if (pressed(kVkRight)) bits |= kPadRight;
+    return bits;
+}
+
+uint32_t HostPadBits(const mcla::GamepadState& s) {
+    uint32_t bits = 0;
+    if (s.a) bits |= kPadA;
+    if (s.b) bits |= kPadB;
+    if (s.x) bits |= kPadX;
+    if (s.y) bits |= kPadY;
+    if (s.lb) bits |= kPadLB;
+    if (s.rb) bits |= kPadRB;
+    if (s.back) bits |= kPadBack;
+    if (s.start) bits |= kPadStart;
+    if (s.lstick) bits |= kPadLThumb;
+    if (s.rstick) bits |= kPadRThumb;
+    if (s.dpad_y > 0) bits |= kPadUp;
+    if (s.dpad_y < 0) bits |= kPadDown;
+    if (s.dpad_x < 0) bits |= kPadLeft;
+    if (s.dpad_x > 0) bits |= kPadRight;
+    return bits;
+}
+
+int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Script press latch: a script thread looks at the pad every few updates, so a
+// press that lands in an update it skips is gone before its next look. Each
+// (thread, pc, object, button/action) remembers the last look; a button that is
+// down now, was up then and was not reported pressed is told once.
+struct ScriptLook {
+    uint32_t thread = 0;
+    uint32_t pc = 0;
+    uint32_t object = 0;
+    uint32_t what = 0;
+    bool down = false;
+    int64_t at_ms = 0;
+};
+constexpr int kScriptLooks = 128;
+constexpr int64_t kScriptLatchMs = 500;  // covers the slow Android guest frame step
+
+struct ScriptLatch {
+    std::mutex mutex;
+    std::array<ScriptLook, kScriptLooks> looks{};
+    int next = 0;
+};
+
+ScriptLatch& GetScriptLatch() {
+    static ScriptLatch latch;
+    return latch;
+}
+
+void ScriptRefused() {
+    const uint8_t* base = mcla::GetMembase();
+    if (!base) return;
+    const uint32_t thread = mcla::ReadGuestBE32(kGuestScriptThread);
+    const uint32_t pc = thread ? mcla::ReadGuestBE32(thread + kGuestScriptThreadPc) : 0;
+    auto& s = GetScriptLatch();
+    std::lock_guard<std::mutex> lk(s.mutex);
+    for (ScriptLook& l : s.looks) {
+        if (l.at_ms != 0 && l.thread == thread && l.pc == pc) l.at_ms = 0;
+    }
+}
+
+bool ScriptLookLatch(uint32_t object, uint32_t what, bool down, bool pressed) {
+    const uint8_t* base = mcla::GetMembase();
+    if (!base) return false;
+    const uint32_t thread = mcla::ReadGuestBE32(kGuestScriptThread);
+    const uint32_t pc = thread ? mcla::ReadGuestBE32(thread + kGuestScriptThreadPc) : 0;
+    const int64_t now = NowMs();
+    auto& s = GetScriptLatch();
+    std::lock_guard<std::mutex> lk(s.mutex);
+    ScriptLook* look = nullptr;
+    for (ScriptLook& l : s.looks) {
+        if (l.at_ms != 0 && l.thread == thread && l.pc == pc &&
+            l.object == object && l.what == what) {
+            look = &l;
+            break;
+        }
+    }
+    if (!look) {
+        look = &s.looks[s.next];
+        s.next = (s.next + 1) % kScriptLooks;
+        look->thread = thread;
+        look->pc = pc;
+        look->object = object;
+        look->what = what;
+        look->down = down;
+        look->at_ms = now;
+        return false;
+    }
+    const bool tell = !pressed && down && !look->down && (now - look->at_ms) <= kScriptLatchMs;
+    look->down = down;
+    look->at_ms = now;
+    return tell;
+}
+
+void AnswerScriptButton(rex::ppc::Register& answer, uint32_t object,
+                        uint32_t button, uint32_t new_mask) {
+    const bool down = button < 32 && ((new_mask >> button) & 1u) != 0;
+    const uint32_t host_bits = g_game_entered.load(std::memory_order_relaxed)
+                                   ? 0u : HostMenuKeyBits();
+    const bool key_down = button < 32 && ((host_bits >> button) & 1u) != 0;
+    if (ScriptLookLatch(object, button, down || key_down, answer.u32 != 0)) {
+        answer.u64 = 1;
+    }
+}
+
+thread_local uint32_t t_script_controls = 0;
+thread_local uint32_t t_script_action = 0;
+
+void ActionAnswered(rex::ppc::Register& answer) {
+    const uint32_t controls = t_script_controls;
+    const uint32_t action = t_script_action;
+    t_script_controls = 0;
+    if (!controls) return;
+    const uint8_t* base = mcla::GetMembase();
+    if (!base) return;
+    const uint32_t records = mcla::ReadGuestBE32(controls + 12);
+    if (!GuestHeapPtr(records)) return;
+    const uint32_t rec = records + 12u * action;
+    if (!GuestHeapPtr(rec)) return;
+    const bool down = ((base[rec + 0] ^ base[rec + 2]) & 0x80u) != 0;
+    if (ScriptLookLatch(controls, action, down, (answer.u32 & 0xFFu) != 0)) {
+        answer.u64 = 1;
+    }
+}
+
+}  // namespace
+
+void FeedGuestKey(uint16_t vk, bool down) {
+    if (vk == 0 || vk >= 256) return;
+    auto& k = GetGuestKeyLatch();
+    std::lock_guard<std::mutex> lk(k.mutex);
+    if (down) {
+        k.held[vk] = 1;
+        k.tap[vk] = 1;
+    } else {
+        k.held[vk] = 0;
     }
 }
 
@@ -695,49 +947,44 @@ bool Hook_CarbonToggle(rex::ppc::Register& r11) {
 }
 
 bool Hook_ControlCaptureKey(rex::ppc::Register& r11, rex::ppc::Register& r28) {
-    // r11 = output scancode, r28 = output type pointer
-    // Keyboard native control capture - simplified for Android touch
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[ControlCaptureKey] Keyboard capture hook installed");
-    });
-    
-    // On Android, touch controls are handled by the Java side
-    // Return false to let vanilla handle pad input
+    // 0x82727044: r28 = out type pointer (0 = keyboard key), r11 = out value.
+    // Returning true jumps to the function's own `stw r11,0(r24); li r3,1` tail.
+    const uint32_t out_type = r28.u32;
+    if (!GuestHeapPtr(out_type)) return false;
+    auto& k = GetGuestKeyLatch();
+    std::lock_guard<std::mutex> lk(k.mutex);
+    for (int sc = 1; sc < 256; ++sc) {
+        if (!k.just[sc]) continue;
+        k.just[sc] = 0;
+        mcla::WriteGuestBE32(out_type, 0);  // type 0 = keyboard key
+        r11.u64 = static_cast<uint64_t>(sc);
+        static std::once_flag announced;
+        std::call_once(announced, [] {
+            SDL_Log("[ControlCaptureKey] keyboard capture enabled");
+        });
+        return true;
+    }
     return false;
 }
 
 bool Hook_ControlLabel(rex::ppc::Register& r3, rex::ppc::Register& r4, rex::ppc::Register& r5) {
-    // r3 = type (0=keyboard), r4 = key/scancode, r5 = output label pointer
-    // Custom control label display - simplified for Android
-    uint32_t type = r3.u32;
-    uint32_t key = r4.u32;
-    
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[ControlLabel] Custom label hook installed");
-    });
-    
-    // Return false to let vanilla handle pad/axis labels
+    // 0x82679678: r3 = type (0 = keyboard key), r4 = value, r5 = out isIcon.
+    // A keyboard label needs a guest string allocated from the title's heap;
+    // leave it to vanilla until we have a safe guest allocator on Android.
+    (void)r3;
+    (void)r4;
+    (void)r5;
+    LogStubOnce("Hook_ControlLabel");
     return false;
 }
 
 bool Hook_ControllerMenuKey(rex::ppc::Register& r3, rex::ppc::Register& r4) {
-    // r3 = screen pointer, r4 = key code
-    // Controller menu key handling - toggles button prompts (Xbox/PlayStation)
-    uint32_t screen = r3.u32;
-    uint32_t key = r4.u32;
-    
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[ControllerMenuKey] Controller menu key hook installed");
-    });
-    
-    // Keys 55 and 63 are the menu navigation keys
-    // Return false to let vanilla handle other keys
-    if (key != 55 && key != 63) return false;
-    
-    // For Android, we just pass through
+    // 0x8264D0E4: r3 = screen, r4 = key. This hook exists to take over keys 55
+    // and 63 for LARecomp's extra "PLAYSTATION BUTTONS" row; that row is not
+    // appended on Android (Hook_ListViewPopulate is a stub), so pass through.
+    (void)r3;
+    (void)r4;
+    LogStubOnce("Hook_ControllerMenuKey");
     return false;
 }
 
@@ -1470,8 +1717,13 @@ void Hook_ClockStarting(rex::ppc::Register& r5, rex::ppc::Register& r7) {
 }
 
 void Hook_ControlMapRebuilt(rex::ppc::Register& r30) {
-    (void)r30;
-    LogStubOnce("Hook_ControlMapRebuilt");
+    // 0x822A4EB4: sub_822A4DE8 finished rebuilding the player's mapper;
+    // r30 = controller struct {+4 player, +8 mapper, +12 outputs}.
+    if (!GuestHeapPtr(r30.u32)) return;
+    if (mcla::ReadGuestBE32(r30.u32 + 4) != 0) return;  // player 0 only
+    if (!g_game_entered.exchange(true, std::memory_order_relaxed)) {
+        SDL_Log("[GuestInput] player 0 control map built; keyboard menu keys now go through ioMapper");
+    }
 }
 
 void Hook_DisplayGammaType(rex::ppc::Register& r1) {
@@ -1497,7 +1749,17 @@ void Hook_InviteSendProbe(rex::ppc::Register& r3, rex::ppc::Register& r4) {
 }
 
 void Hook_KeyboardFeed() {
-    LogStubOnce("Hook_KeyboardFeed");
+    // 0x82614CFC: every path out of sub_82614C70 converges here, just before
+    // byte_82905738 is published to byte_82905538 (read by ioMapper type 0/14).
+    // XamInputGetKeystrokeEx is unavailable on Android, so feed the host key
+    // latch directly into the guest's pending-key table.
+    uint8_t* base = mcla::GetMembase();
+    if (!base) return;
+    PublishGuestKeys(base);
+    static std::once_flag announced;
+    std::call_once(announced, [] {
+        SDL_Log("[GuestInput] keyboard feed enabled @0x%08X", kGuestKeysPending);
+    });
 }
 
 void Hook_LanFillElement(rex::ppc::Register& r27, rex::ppc::Register& r28, rex::ppc::Register& r30) {
@@ -1536,17 +1798,12 @@ void Hook_LzxDecompressPost(rex::ppc::Register& r1, rex::ppc::Register& r3) {
 }
 
 void Hook_MapInputTick(rex::ppc::Register& r31, rex::ppc::Register& f1) {
-    // r31 = map input context, f1 = delta time
-    // Map mouse/pointer input processing - simplified for Android touch
-    uint32_t ctx = r31.u32;
-    
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[MapInputTick] Map input tick hook installed");
-    });
-    
-    // Android touch input for map is handled by the Java side
-    (void)ctx;
+    // 0x8262A6AC: r31 = map screen, f1 = frame delta. The guest reads the
+    // cursor stick from pad 0 (+18/+19) itself via MclaInputDriver, so no
+    // guest memory write is needed here yet.
+    (void)r31;
+    (void)f1;
+    LogStubOnce("Hook_MapInputTick");
 }
 
 void Hook_MenuCameraFinal(rex::ppc::Register& r1, rex::ppc::Register& r24) {
@@ -1576,18 +1833,25 @@ void Hook_NetLinkWhileUp(rex::ppc::Register& r3) {
 }
 
 void Hook_PadBitsFinalize(rex::ppc::Register& r31) {
-    // r31 = pointer to pad state
-    // Finalizes pad button states after reading - simplified for Android
-    uint32_t pad_ptr = r31.u32;
-    
+    // 0x82615048: r31 = 0x82905388 + 64 * padIndex; +8 holds the final button
+    // mask. Title and sign-in screens read these raw bits instead of a UI
+    // mapper, so OR in the host gamepad state (and menu keys before the game
+    // is entered) to make taps visible even when the guest poll is slow.
+    const uint32_t pad = r31.u32;
+    if (pad != kGuestPadBase) return;  // player 0 only
+    if (!GetConfig().use_gamepad) return;
+    uint32_t host_bits = HostPadBits(GetGamepadManager().GetState());
+    if (!g_game_entered.load(std::memory_order_relaxed)) {
+        host_bits |= HostMenuKeyBits();
+    }
+    if (!host_bits) return;
+    const uint32_t addr = pad + kGuestPadBits;
+    const uint32_t bits = mcla::ReadGuestBE32(addr) | host_bits;
+    mcla::WriteGuestBE32(addr, bits);
     static std::once_flag announced;
     std::call_once(announced, [] {
-        SDL_Log("[PadBitsFinalize] Pad state finalize hook installed");
+        SDL_Log("[GuestInput] pad bits finalize enabled @0x%08X", kGuestPadBase);
     });
-    
-    // Android touch/gamepad input is handled by SDL/Java side
-    // This hook would normally process the raw pad bits
-    (void)pad_ptr;
 }
 
 void Hook_PhotoModeCapture(rex::ppc::Register& r3) {
@@ -1712,60 +1976,41 @@ void Hook_RoadReflCarsPlane(rex::ppc::Register& f0) {
 }
 
 void Hook_ScriptButtonRead(rex::ppc::Register& r3, rex::ppc::Register& r30, rex::ppc::Register& r7, rex::ppc::Register& r11) {
-    // r3 = button index, r30 = pad state, r7 = output pressed, r11 = output analog
-    // Script button reading - simplified for Android
-    uint32_t btn_idx = r3.u32;
-    
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[ScriptButtonRead] Script button read hook installed");
-    });
-    
-    (void)btn_idx;
+    // 0x822C8030: r3 = press (hook may set), r30 = button bit index,
+    // r7 = pad's new button mask, r11 = pad record.
+    AnswerScriptButton(r3, r11.u32, r30.u32, r7.u32);
 }
 
 void Hook_ScriptButtonRefused() {
-    LogStubOnce("Hook_ScriptButtonRefused");
+    ScriptRefused();
 }
 
 void Hook_ScriptHighbeamsAnswer(rex::ppc::Register& r3) {
-    (void)r3;
-    LogStubOnce("Hook_ScriptHighbeamsAnswer");
+    ActionAnswered(r3);
 }
 
 void Hook_ScriptHighbeamsAsk(rex::ppc::Register& r3, rex::ppc::Register& r4) {
-    (void)r3;
-    (void)r4;
-    LogStubOnce("Hook_ScriptHighbeamsAsk");
+    t_script_controls = r3.u32;
+    t_script_action = r4.u32;
 }
 
 void Hook_ScriptHighbeamsRefused() {
-    LogStubOnce("Hook_ScriptHighbeamsRefused");
+    ScriptRefused();
 }
 
 void Hook_ScriptPadRead(rex::ppc::Register& r8, rex::ppc::Register& r5, rex::ppc::Register& r3, rex::ppc::Register& r6) {
-    // r8 = pad index, r5 = button mask, r3 = output state, r6 = output analog
-    // Script pad input reading - simplified for Android
-    uint32_t pad_idx = r8.u32;
-    
-    static std::once_flag announced;
-    std::call_once(announced, [] {
-        SDL_Log("[ScriptPadRead] Script pad read hook installed");
-    });
-    
-    // Android input handled by SDL/Java
-    (void)pad_idx;
+    // 0x822C8B34: r8 = press (hook may set), r5 = button bit index,
+    // r3 = pad's new button mask, r6 = pad (script's number).
+    AnswerScriptButton(r8, r6.u32, r5.u32, r3.u32);
 }
 
 void Hook_ScriptUiPressedAnswer(rex::ppc::Register& r3) {
-    (void)r3;
-    LogStubOnce("Hook_ScriptUiPressedAnswer");
+    ActionAnswered(r3);
 }
 
 void Hook_ScriptUiPressedAsk(rex::ppc::Register& r3, rex::ppc::Register& r4) {
-    (void)r3;
-    (void)r4;
-    LogStubOnce("Hook_ScriptUiPressedAsk");
+    t_script_controls = r3.u32;
+    t_script_action = r4.u32;
 }
 
 void Hook_SessionCreateObject(rex::ppc::Register& r11) {
