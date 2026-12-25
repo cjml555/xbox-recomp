@@ -288,3 +288,41 @@ Quitar la copia. Dos caminos, en orden de riesgo:
 Riesgo del camino 1: los datos escritos por el guest a mitad de frame deben verse antes del draw que
 los muestrea; se resuelve vaciando el lote de barreras justo antes de cada draw (una barrera, sin
 copia ni cierre), no al principio del envío.
+
+## 9. El camino sin copia funciona, pero el cuello no era el troceo (25 dic)
+
+Implementado `shared_memory_host_writes` (cvar, apagado por defecto): el buffer de memoria compartida
+se crea en memoria device-local **visible por el host**, mapeada de forma permanente; las subidas de
+páginas se hacen con `memcpy` y se ordenan con **una** barrera de host grabada *dentro* del pase
+(para eso `SubmitBarriers` acepta ahora `allow_inside_render_pass`).
+
+| corrida | tick | reloj del mundo | pases/frame | copias/frame | draws/frame | CPU por draw |
+|---|---|---|---|---|---|---|
+| base, 640x360, con copias | 168 ms | 630 ms/s | **1.517** | 2.290 | 3.924 | 28,3 µs (63 % de un núcleo) |
+| sin copia, barrera ancha | 208 ms | 520 ms/s | 191 | 103 | — | — |
+| **sin copia, barrera estrecha** | **170 ms** | 588 ms/s | **180** | **100** | 2.837 | **39,6 µs (88 % de un núcleo)** |
+| base a **320x180** (4x menos píxeles) | 143 ms | 707 ms/s | 1.441 | — | 3.736 | 28,0 µs |
+
+**Lo que dicen las tres columnas:**
+
+1. El camino sin copia **hace lo que promete**: 1.517 → 180 pases por frame (8,4x menos) y 2.290 → 100
+   copias (23x menos). Y **no mejora el frame**: 170 vs 168 ms.
+2. Cuatro veces menos píxeles dan solo un **15 %**: el relleno no es el cuello.
+3. El coste por draw del backend sube de 28,3 a 39,6 µs porque los `memcpy` corren en el hilo de
+   comandos: por eso el camino sin copia sale algo peor. Se queda **apagado** (cvar), como estaba
+   previsto: es una herramienta, no una ganancia.
+
+**Conclusión honesta: el troceo de pases no era el cuello.** Ni los pases, ni las barreras, ni el
+relleno. Lo que queda es el número de draws: **~3.900-4.000 por frame**, a ~43 µs de GPU cada uno, con
+el hilo de comandos al 63 % de un núcleo traduciéndolos. Ahí es donde hay que pelear, y eso no se
+arregla en el backend: se arregla **dibujando menos**, con los parches de contenido que LARecomp ya
+tiene y que aquí siguen siendo stubs:
+
+- `Patch_AmbientCascadeClient` / `Patch_AmbientCascadeDraw` — cascadas de sombra ambiental.
+- `Patch_TrafficCascadeGate` / `Patch_ScaleTrafficLOD` / `Hook_PMLodTrafficClick` — LOD de tráfico.
+- `Patch_ImposterShadowGuard` — sombras de impostores.
+- Distancia de dibujo (ya expuesta en el menú, sin medir todavía donde hay tráfico).
+
+Cada uno quita draws de la lista; el objetivo medible es bajar de 4.000 a ~2.500 y ver si el tick
+acompaña. La instrumentación (`GPU pases:`, `GPU barreras:`, `GPU cierres por origen:`, `copias/s`)
+queda puesta para vigilar que el cambio sea de draws y no de otra cosa.
