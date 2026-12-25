@@ -2664,15 +2664,48 @@ void Patch_DevOptionRegistered(rex::ppc::Register& r3) {
     LogStubOnce("Patch_DevOptionRegistered");
 }
 
+// DoF: el composite (sub_8260EBB8) recibe en r3 el objeto DoF
+// (dword_829054A0). Poniendo a cero su vector de círculo de confusión
+// (dofObj+0xF0) el desenfoque por píxel se colapsa a nítido con la escena
+// intacta. Sólo +0xF0 es seguro: los otros sumandos del composite
+// (+0x158/+0x128/+0x138/+0x1B0) blanquean o desaturan el frame. Mismo criterio
+// que LARecomp, que lo apaga por defecto.
 void Patch_DofComposite(rex::ppc::Register& r3) {
-    (void)r3;
-    LogStubOnce("Patch_DofComposite");
+    if (mcla::GetConfig().dof_enabled) {
+        return;
+    }
+    const uint32_t obj = static_cast<uint32_t>(r3.u32);
+    if (!obj) {
+        return;
+    }
+    uint8_t* base = mcla::GetMembase();
+    if (!base) {
+        return;
+    }
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) == 0) {
+        SDL_Log("[MCLA_Dof] DoF apagado (CoC a cero en 0x%08X+0xF0)", obj);
+    }
+    for (int i = 0; i < 16; ++i) {
+        base[obj + 0xF0 + i] = 0;
+    }
 }
 
+// FOV: el juego escala aquí el campo de visión del jugador (f1 = el valor, r24
+// = la cámara). Versión simple del ajuste de LARecomp: multiplica el FOV. La
+// suya distingue primera y tercera persona y el órbita de la cámara; aquí basta
+// con que el deslizador haga algo medible.
 void Patch_FOVScale(rex::ppc::Register& f1, rex::ppc::Register& r24) {
-    (void)f1;
     (void)r24;
-    LogStubOnce("Patch_FOVScale");
+    const double scale = mcla::GetConfig().fov_scale;
+    if (scale == 1.0 || !std::isfinite(f1.f64) || f1.f64 <= 0.0) {
+        return;
+    }
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) == 0) {
+        SDL_Log("[MCLA_Fov] escala de FOV %.2f aplicada (valor %.3f)", scale, f1.f64);
+    }
+    f1.f64 *= scale;
 }
 
 void Patch_MapVisibleHalfFov_82620708(rex::ppc::Register& f31) {

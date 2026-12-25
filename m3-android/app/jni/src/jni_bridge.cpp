@@ -435,6 +435,33 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
     // Real Vulkan failures still surface via REXLOG_ERROR at the call sites.
     rex::cvar::SetFlagByName("vulkan_log_debug_messages", "false");
 
+
+    // Ajustes del usuario para los cvars del SDK, en formato "nombre=valor"
+    // (config.json). Van antes de cargar el plugin de GPU, que es donde se
+    // registran sus cvars. Un nombre que no exista se anota como tal: es la
+    // forma de verificar si un ajuste está disponible en esta versión.
+    {
+        mcla::GetConfig().Load();  // el arranque del motor lee la config aquí; el menú la carga más tarde
+        auto trim = [](std::string s) {
+            const char* ws = " \t\r\n";
+            const auto b = s.find_first_not_of(ws);
+            const auto e = s.find_last_not_of(ws);
+            return (b == std::string::npos) ? std::string() : s.substr(b, e - b + 1);
+        };
+        for (const std::string& raw : mcla::GetConfig().cvar_overrides) {
+            const size_t eq = raw.find('=');
+            if (eq == std::string::npos || eq == 0) {
+                LOGW("cvar: entrada ignorada (falta nombre=valor): %s", raw.c_str());
+                continue;
+            }
+            const std::string name = trim(raw.substr(0, eq));
+            const std::string value = trim(raw.substr(eq + 1));
+            const bool set = rex::cvar::SetFlagByName(name, value);
+            LOGI("cvar: %s=%s -> %s", name.c_str(), value.c_str(),
+                 set ? "ok" : "NO EXISTE (nombre desconocido)");
+        }
+    }
+
     config.graphics = nullptr;
     if (!g_native_library_dir.empty()) {
         std::string plugin_path = g_native_library_dir + "/librexgpu-xenos.so";
