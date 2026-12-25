@@ -96,6 +96,14 @@ struct Config {
     // objeto DoF (dofObj+0xF0) y la escena queda nítida sin tocar nada más.
     bool dof_enabled = false;
     bool rubber_banding = true;
+
+    // Las dos palancas gordas de rendimiento, y las dos que el jugador quiere
+    // tocar: sombras del juego y aparición de tráfico/peatones. Medido en free
+    // roam, apagar las sombras quita un 47 % de los draws y casi dobla la
+    // velocidad de simulación (docs/team/diagnostico-gpu-24dic.md).
+    bool shadows = true;
+    bool ambient_traffic = true;
+    int traffic_lod_pct = 100;
     // Distancia de dibujo del juego: escala del LOD de la ciudad y del tráfico
     // (1.0 = lo que trae el juego). Se escribe en el guest desde
     // Patch_ScaleTrafficLOD y ApplyDrawDistance (game_hooks.cpp).

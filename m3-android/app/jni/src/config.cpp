@@ -35,6 +35,9 @@ bool Config::Save(const std::string& path) {
         j["imposter_shadows"] = imposter_shadows;
         j["dof_enabled"] = dof_enabled;
         j["rubber_banding"] = rubber_banding;
+        j["shadows"] = shadows;
+        j["ambient_traffic"] = ambient_traffic;
+        j["traffic_lod_pct"] = traffic_lod_pct;
         j["draw_distance"] = draw_distance;
         j["cvar_overrides"] = cvar_overrides;
         j["fov_scale"] = fov_scale;
@@ -126,6 +129,9 @@ bool Config::Load(const std::string& path) {
         motion_blur = j.value("motion_blur", motion_blur);
         imposter_shadows = j.value("imposter_shadows", imposter_shadows);
         dof_enabled = j.value("dof_enabled", dof_enabled);
+        shadows = j.value("shadows", shadows);
+        ambient_traffic = j.value("ambient_traffic", ambient_traffic);
+        traffic_lod_pct = std::clamp(j.value("traffic_lod_pct", traffic_lod_pct), 50, 100);
         rubber_banding = j.value("rubber_banding", rubber_banding);
         draw_distance = std::clamp(j.value("draw_distance", draw_distance), 0.25f, 3.0f);
         cvar_overrides.clear();
