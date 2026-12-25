@@ -2739,7 +2739,9 @@ static void MclaApplyShadowPhaseMask() {
     constexpr uint32_t kRendererPtr = 0x8287E064u;
     constexpr uint32_t kPhaseEnableMask = 448u;
     constexpr uint32_t kShadowPhaseBits = 0x65E0u;
-    const bool want = REXCVAR_GET(mcla_no_shadows);
+    // Dos fuentes: la casilla del menú (config) y la cvar, que sirve para probar
+    // desde cvar_overrides sin recompilar. Cualquiera de las dos apaga.
+    const bool want = !mcla::GetConfig().shadows || REXCVAR_GET(mcla_no_shadows);
     if (!want && !applied) return;
     const uint32_t renderer = mcla::ReadGuestBE32(kRendererPtr);
     if (!renderer) return;
@@ -2804,7 +2806,7 @@ static void MclaUpdateSpawnGate(uint8_t* base, MclaSpawnGate& gate, bool close, 
 }
 
 static void MclaApplyAmbientSpawnGates() {
-    const bool close = REXCVAR_GET(mcla_no_ambient_spawn);
+    const bool close = !mcla::GetConfig().ambient_traffic || REXCVAR_GET(mcla_no_ambient_spawn);
     static bool any_forced = false;
     if (!close && !any_forced) return;
     uint8_t* base = mcla::GetMembase();
@@ -2915,7 +2917,11 @@ void Patch_RideHeightFit(rex::ppc::Register& f30) {
 // Patch_ScaleTrafficLOD de LAReComp, pero con nuestra propia escala en vez de su
 // clase de GPU.
 void Patch_ScaleTrafficLOD(rex::ppc::Register& f0) {
-    const uint32_t percent = REXCVAR_GET(mcla_traffic_lod_pct);
+    // La cvar manda si se ha apartado del 100 (pruebas desde cvar_overrides); si
+    // no, la escala del menú.
+    const uint32_t from_cvar = REXCVAR_GET(mcla_traffic_lod_pct);
+    const uint32_t percent =
+        from_cvar != 100 ? from_cvar : uint32_t(std::clamp(mcla::GetConfig().traffic_lod_pct, 50, 100));
     if (percent == 100) return;
     f0.f64 = f0.f64 * (double(percent) / 100.0);
 }
