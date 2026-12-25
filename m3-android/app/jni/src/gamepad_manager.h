@@ -278,7 +278,8 @@ class MclaInputDriver final : public rex::input::InputDriver {
     static std::atomic<uint32_t> polls{0};
     static std::atomic<uint16_t> last_buttons{0xFFFF};
     const uint32_t poll_no = polls.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (poll_no % 5 == 0 || poll_no <= 3)
+    const bool trace = GetConfig().debug_input_log;
+    if (trace && (poll_no % 5 == 0 || poll_no <= 3))
       __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
                           "GetDeviceState #%u id=%llu s.a=%d", poll_no,
                           (unsigned long long)id, s.a ? 1 : 0);
@@ -303,7 +304,7 @@ class MclaInputDriver final : public rex::input::InputDriver {
     out_state->packet_number = packet.fetch_add(1, std::memory_order_relaxed);
     out_state->gamepad.buttons = buttons;
     uint16_t prev_buttons = last_buttons.exchange(buttons, std::memory_order_relaxed);
-    if (buttons != prev_buttons) {
+    if (trace && buttons != prev_buttons) {
       __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
                           "BTN_CHANGE buttons=0x%04X", buttons);
     }
@@ -353,8 +354,10 @@ class MclaInputDriver final : public rex::input::InputDriver {
                                     : rex::input::X_INPUT_KEYSTROKE_KEYUP;
     out_keystroke->user_index = 0;
     out_keystroke->hid_code = 0;
-    __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
-                        "KEYSTROKE vk=0x%04X down=%d", key.vk, key.down ? 1 : 0);
+    if (GetConfig().debug_input_log) {
+      __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD",
+                          "KEYSTROKE vk=0x%04X down=%d", key.vk, key.down ? 1 : 0);
+    }
     return X_ERROR_SUCCESS;
   }
 

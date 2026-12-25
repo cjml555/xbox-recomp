@@ -13,6 +13,37 @@
 
 namespace mcla {
 
+namespace {
+
+// High-frequency input diagnostics are opt-in (config.json: debug_input_log),
+// so gameplay logcat stays readable without losing the traces when debugging
+// a pad or the guest's slow input polling.
+bool InputTrace() { return GetConfig().debug_input_log; }
+
+constexpr float kStickDeadzone = 0.15f;
+constexpr float kVirtualStickDeadzone = 0.08f;
+constexpr float kTriggerDeadzone = 0.05f;
+
+// Radial deadzone with linear rescaling: small stick drift becomes exactly 0
+// while full deflection still reaches 1.0.
+void ApplyStickDeadzone(float& x, float& y, float dz) {
+    const float mag = std::hypot(x, y);
+    if (mag <= dz) {
+        x = 0.0f;
+        y = 0.0f;
+    } else {
+        const float scale = (mag - dz) / (mag * (1.0f - dz));
+        x *= scale;
+        y *= scale;
+    }
+}
+
+float ApplyTriggerDeadzone(float v, float dz) {
+    return v <= dz ? 0.0f : (v - dz) / (1.0f - dz);
+}
+
+}  // namespace
+
 GamepadManager::GamepadManager() {
     m_current_state.type = GamepadType::Virtual;
     m_virtual_gamepad_visible = true;
@@ -94,9 +125,11 @@ static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
         }
     }
 
-    static int find_dbg = 0;
-    if ((++find_dbg % 300) == 0) {
-        LOGI("GamepadManager: find dbg count=%d owned=%p ids=%p", count, (void*)*owned, (void*)ids);
+    if (InputTrace()) {
+        static int find_dbg = 0;
+        if ((++find_dbg % 300) == 0) {
+            LOGI("GamepadManager: find dbg count=%d owned=%p ids=%p", count, (void*)*owned, (void*)ids);
+        }
     }
 
     SDL_Gamepad* found = *owned;
@@ -148,32 +181,30 @@ void GamepadManager::Update() {
         m_current_state.type = GamepadType::Physical;
         m_current_state.connected = true;
         m_physical_active = true;
-    } else if (joystick_count > 0) {
-        // A joystick exists but SDL has no gamepad mapping for it. Treat it
-        // as physical so the overlay disappears; otherwise we would show a
-        // pad that cannot actually drive the game.
-        if (m_physical_active) {
-            ClearButtons();
-            m_physical_active = false;
-            LOGW("GamepadManager: unmapped joystick detected (joysticks=%d gamepads=%d)",
-                 joystick_count, gamepad_count);
-        } else {
-            ClearButtons();
-        }
-        m_current_state.type = GamepadType::Physical;
-        m_current_state.connected = true;
     } else {
         if (m_physical_active) {
             ClearButtons();
             m_physical_active = false;
             LOGI("GamepadManager: physical gamepad disconnected");
         }
+        if (joystick_count > 0) {
+            // SDL sees a joystick but has no gamepad mapping for it. Do NOT
+            // mark the state Physical with zeroed buttons: that both makes the
+            // overlay dead (input routing treats touches as physical) and hides
+            // the only working controller. Keep the virtual pad active.
+            static int unmapped_dbg = 0;
+            if (unmapped_dbg < 3) {
+                ++unmapped_dbg;
+                LOGW("GamepadManager: unmapped joystick (joysticks=%d gamepads=%d); virtual pad stays active",
+                     joystick_count, gamepad_count);
+            }
+        }
         m_current_state.type = GamepadType::Virtual;
-        UpdateVirtualState();
+        if (m_virtual_gamepad_visible) UpdateVirtualState();
         m_current_state.connected = true;
     }
 
-    if (ucount % 30 == 0) {
+    if (InputTrace() && ucount % 30 == 0) {
         __android_log_print(ANDROID_LOG_INFO, "MCLA_UPDATE",
             "Update #%d type=%d joysticks=%d gamepads=%d physical=%d visible=%d",
             ucount, static_cast<int>(m_current_state.type),
@@ -361,8 +392,25 @@ bool GamepadManager::SetZoneButtonLocked(VirtualZone z, bool on) {
 
 void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
     std::lock_guard<std::mutex> lk(m_mutex);
-    __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH", "feed id=%d down=%d x=%.0f y=%.0f",
-                        pointer_id, down ? 1 : 0, x, y);
+    if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible ||
+        m_current_state.type == GamepadType::Physical) {
+        // Pad disabled or a physical controller owns the state: never feed
+        // touches into hidden zones, and release anything this pointer latched
+        // before the pad went away.
+        for (auto& t : m_touches) {
+            if (t.pointer_id == pointer_id) {
+                QueueReleaseLocked(t.zone);
+                t = VirtualTouch{};
+                t.pointer_id = -1;
+                break;
+            }
+        }
+        return;
+    }
+    if (InputTrace()) {
+        __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH", "feed id=%d down=%d x=%.0f y=%.0f",
+                            pointer_id, down ? 1 : 0, x, y);
+    }
     int slot = -1;
     for (int i = 0; i < (int)m_touches.size(); ++i) {
         if (m_touches[i].pointer_id == pointer_id) { slot = i; break; }
@@ -395,7 +443,8 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
             m_press_seen[idx] = false;
             m_press_cap_at_ms[idx] = now + kMaxLatchMs;
         }
-        if (z != VirtualZone::None && z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
+        if (InputTrace() && z != VirtualZone::None &&
+            z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
             __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
                                 "down zone=%d t=(%.0f,%.0f)", (int)z, x, y);
         // Latch the button immediately — persists until this pointer lifts and
@@ -413,6 +462,8 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
 
 void GamepadManager::MoveTouch(int pointer_id, float x, float y) {
     std::lock_guard<std::mutex> lk(m_mutex);
+    if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible ||
+        m_current_state.type == GamepadType::Physical) return;
     // ACTION_MOVE is not a lift. Only refresh the pointer position: the
     // stick/D-pad state is recomputed from it by UpdateVirtualState(), and the
     // latch button this pointer owns stays down until it actually lifts.
@@ -481,12 +532,14 @@ VirtualPadLayout GamepadManager::GetLayout() const {
 }
 
 VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
-    static int htc = 0;
-    if (htc < 6) { htc++;
-      __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
-                          "hit x=%.0f y=%.0f vis=%d dw=%d dh=%d", sx, sy,
-                          m_virtual_gamepad_visible ? 1 : 0, m_display_width.load(),
-                          m_display_height.load());
+    if (InputTrace()) {
+        static int htc = 0;
+        if (htc < 6) { htc++;
+          __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
+                              "hit x=%.0f y=%.0f vis=%d dw=%d dh=%d", sx, sy,
+                              m_virtual_gamepad_visible ? 1 : 0, m_display_width.load(),
+                              m_display_height.load());
+        }
     }
     if (m_display_width.load() <= 0 || m_display_height.load() <= 0)
         return VirtualZone::None;
@@ -599,7 +652,7 @@ void GamepadManager::UpdateVirtualState() {
 
         VirtualZone z = HitTestInternal(tx, ty);
         if (z == VirtualZone::None) continue;
-        if (z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
+        if (InputTrace() && z != VirtualZone::LeftStick && z != VirtualZone::RightStick)
           __android_log_print(ANDROID_LOG_INFO, "MCLA_TOUCH",
                               "zone=%d t=(%.0f,%.0f)", (int)z, tx, ty);
 
@@ -609,6 +662,7 @@ void GamepadManager::UpdateVirtualState() {
             float dy = (ty - L.left_stick.y) / L.stick_r;
             dx = std::clamp(dx, -1.f, 1.f);
             dy = std::clamp(dy, -1.f, 1.f);
+            ApplyStickDeadzone(dx, dy, kVirtualStickDeadzone);
             m_current_state.left_x  = dx;
             m_current_state.left_y  = -dy;
             break;
@@ -618,6 +672,7 @@ void GamepadManager::UpdateVirtualState() {
             float dy = (ty - L.right_stick.y) / L.stick_r;
             dx = std::clamp(dx, -1.f, 1.f);
             dy = std::clamp(dy, -1.f, 1.f);
+            ApplyStickDeadzone(dx, dy, kVirtualStickDeadzone);
             m_current_state.right_x  = dx;
             m_current_state.right_y  = -dy;
             break;
@@ -645,16 +700,20 @@ void GamepadManager::UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& sta
     int16_t ly = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY);
     state.left_x  = lx / 32767.0f;
     state.left_y  = -ly / 32767.0f;
+    ApplyStickDeadzone(state.left_x, state.left_y, kStickDeadzone);
 
     int16_t rx = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX);
     int16_t ry = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY);
     state.right_x = rx / 32767.0f;
     state.right_y = -ry / 32767.0f;
+    ApplyStickDeadzone(state.right_x, state.right_y, kStickDeadzone);
 
     int16_t lt_raw = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
     int16_t rt_raw = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-    state.left_trigger  = std::max(0.0f, static_cast<float>(lt_raw) / 32767.0f);
-    state.right_trigger = std::max(0.0f, static_cast<float>(rt_raw) / 32767.0f);
+    state.left_trigger  = ApplyTriggerDeadzone(
+        std::clamp(static_cast<float>(lt_raw) / 32767.0f, 0.0f, 1.0f), kTriggerDeadzone);
+    state.right_trigger = ApplyTriggerDeadzone(
+        std::clamp(static_cast<float>(rt_raw) / 32767.0f, 0.0f, 1.0f), kTriggerDeadzone);
 
     state.a    = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH);
     state.b    = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_EAST);
@@ -668,17 +727,26 @@ void GamepadManager::UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& sta
     state.lstick=SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_LEFT_STICK);
     state.rstick=SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
 
-    if (std::fabs(state.left_x) > 0.7f) state.dpad_x = state.left_x > 0 ? 1 : -1;
-    if (std::fabs(state.left_y) > 0.7f) state.dpad_y = state.left_y > 0 ? -1 : 1;
+    // Read the real D-pad buttons instead of inferring directions from the
+    // left stick: pushing the stick to steer must not also press D-pad buttons.
+    int dpad_x = 0, dpad_y = 0;
+    if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP))    dpad_y += 1;
+    if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN))  dpad_y -= 1;
+    if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT))  dpad_x -= 1;
+    if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) dpad_x += 1;
+    state.dpad_x = dpad_x;
+    state.dpad_y = dpad_y;
 
-    static int dbg = 0;
-    if ((++dbg % 60) == 0) {
-        LOGI("GamepadManager: phys dbg A=%d B=%d X=%d Y=%d LB=%d RB=%d start=%d axes=(%d,%d,%d,%d)",
-             state.a, state.b, state.x, state.y, state.lb, state.rb, state.start,
-             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX),
-             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY),
-             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX),
-             SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY));
+    if (InputTrace()) {
+        static int dbg = 0;
+        if ((++dbg % 60) == 0) {
+            LOGI("GamepadManager: phys dbg A=%d B=%d X=%d Y=%d LB=%d RB=%d start=%d axes=(%d,%d,%d,%d)",
+                 state.a, state.b, state.x, state.y, state.lb, state.rb, state.start,
+                 SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX),
+                 SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY),
+                 SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX),
+                 SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY));
+        }
     }
 }
 

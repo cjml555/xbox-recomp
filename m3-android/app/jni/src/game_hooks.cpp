@@ -105,6 +105,14 @@ constexpr uint32_t kPadUp = 0x1000u, kPadRight = 0x2000u, kPadDown = 0x4000u, kP
 constexpr uint16_t kVkUp = 0x26u, kVkDown = 0x28u, kVkLeft = 0x25u, kVkRight = 0x27u;
 constexpr uint16_t kVkReturn = 0x0Du, kVkEscape = 0x1Bu;
 constexpr uint16_t kVkLShift = 0xA0u, kVkRShift = 0xA1u;
+constexpr uint16_t kVkTab = 0x09u, kVkBackspace = 0x08u, kVkSpace = 0x20u;
+
+// PS/2 set-1 (DirectInput) scancodes for A..Z, used when the guest's
+// byte_82825050 table has no entry for a hardware keyboard key.
+constexpr uint8_t kLetterScancodes[26] = {
+    0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
+    0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C,
+};
 
 uint8_t DefaultScancode(uint16_t vk) {
     switch (vk) {
@@ -114,10 +122,17 @@ uint8_t DefaultScancode(uint16_t vk) {
         case kVkRight: return 0x4D;
         case kVkReturn: return 0x1C;
         case kVkEscape: return 0x01;
-        case kVkLShift:
-        case kVkRShift: return 0x2A;
-        default: return 0;
+        case kVkTab: return 0x0F;
+        case kVkBackspace: return 0x0E;
+        case kVkSpace: return 0x39;
+        case kVkLShift: return 0x2A;
+        case kVkRShift: return 0x36;
+        default: break;
     }
+    if (vk == '0') return 0x0B;
+    if (vk >= '1' && vk <= '9') return static_cast<uint8_t>(0x02 + (vk - '1'));
+    if (vk >= 'A' && vk <= 'Z') return kLetterScancodes[vk - 'A'];
+    return 0;
 }
 
 uint8_t GuestScancode(uint16_t vk) {
