@@ -36,6 +36,16 @@
 REXCVAR_DEFINE_BOOL(mcla_no_shadows, false, "MCLA",
                     "Apagar las fases de sombra del juego (menos draws por frame)");
 
+// Cierra las tres compuertas de aparición ambiental (tráfico, peatones y coches
+// aparcados). Menos coches y viandantes es menos geometría que dibujar.
+REXCVAR_DEFINE_BOOL(mcla_no_ambient_spawn, false, "MCLA",
+                    "No dejar aparecer tráfico, peatones ni coches aparcados");
+
+// Escala de la distancia de LOD de los coches de tráfico, en porcentaje. 100 no
+// toca nada; por debajo, los coches pasan antes a su modelo pobre (menos draws).
+REXCVAR_DEFINE_UINT32(mcla_traffic_lod_pct, 100, "MCLA",
+                      "Distancia de LOD del tráfico en porcentaje (100 = la del juego)");
+
 // Logs each stub hook name at most once. Stub hooks are called from the guest
 // hot path (sometimes every frame); a plain SDL_Log here floods logcat and
 // hides real diagnostics. This keeps a one-line "stub installed" trace per hook.
@@ -2754,9 +2764,61 @@ static void MclaApplyShadowPhaseMask() {
     }
 }
 
+// ── Compuertas de aparición ambiental ───────────────────────────────────────
+// El juego tiene tres habilitadores (los escriben AmbientMgr_SetTrafficEnable y
+// compañía) que sus pasos de aparición leen al entrar: sub_826F3038 para
+// peatones, sub_826F23A0 para aparcados y el paso de tráfico para los coches.
+// A cero no aparece nada nuevo; los coches que ya están en la calle siguen
+// conduciendo hasta salir de la zona — el cierre no manda el mensaje de
+// desaparición a propósito, para no ver teletransportes.
+// Portado de world_tuning.cpp (UpdateSpawnGate) de LAReComp.
+static constexpr uint32_t kTrafficSpawnEnable = 0x8282A7C8u;
+static constexpr uint32_t kPedSpawnEnable = 0x8282A7C9u;
+static constexpr uint32_t kParkedSpawnEnable = 0x8282A7CAu;
+
+struct MclaSpawnGate {
+    uint32_t addr;
+    bool forcing = false;
+    uint8_t saved = 1;
+};
+static MclaSpawnGate g_traffic_gate{kTrafficSpawnEnable};
+static MclaSpawnGate g_ped_gate{kPedSpawnEnable};
+static MclaSpawnGate g_parked_gate{kParkedSpawnEnable};
+
+static void MclaUpdateSpawnGate(uint8_t* base, MclaSpawnGate& gate, bool close, const char* label) {
+    const uint8_t value = base[gate.addr];
+    if (close) {
+        if (!gate.forcing) {
+            gate.saved = value;
+            gate.forcing = true;
+            SDL_Log("[MCLA_Ambient] aparición de %s cerrada", label);
+        }
+        if (value != 0) {
+            base[gate.addr] = 0;
+        }
+    } else if (gate.forcing) {
+        base[gate.addr] = gate.saved;
+        gate.forcing = false;
+        SDL_Log("[MCLA_Ambient] aparición de %s restaurada", label);
+    }
+}
+
+static void MclaApplyAmbientSpawnGates() {
+    const bool close = REXCVAR_GET(mcla_no_ambient_spawn);
+    static bool any_forced = false;
+    if (!close && !any_forced) return;
+    uint8_t* base = mcla::GetMembase();
+    if (!base) return;
+    MclaUpdateSpawnGate(base, g_traffic_gate, close, "tráfico");
+    MclaUpdateSpawnGate(base, g_ped_gate, close, "peatones");
+    MclaUpdateSpawnGate(base, g_parked_gate, close, "coches aparcados");
+    any_forced = close;
+}
+
 // Tick por frame del juego (es donde LARecomp cuelga sus funciones de frame).
 void Patch_DeltaTimePre() {
     MclaApplyShadowPhaseMask();
+    MclaApplyAmbientSpawnGates();
 }
 
 void Patch_DevOptionRegistered(rex::ppc::Register& r3) {
@@ -2848,9 +2910,14 @@ void Patch_RideHeightFit(rex::ppc::Register& f30) {
     LogStubOnce("Patch_RideHeightFit");
 }
 
+// LOD del tráfico: el juego multiplica aquí las distancias de LOD del coche por
+// f0 (sub_827902F0), así que f0 por la escala es la escala en vigor. Igual que
+// Patch_ScaleTrafficLOD de LAReComp, pero con nuestra propia escala en vez de su
+// clase de GPU.
 void Patch_ScaleTrafficLOD(rex::ppc::Register& f0) {
-    (void)f0;
-    LogStubOnce("Patch_ScaleTrafficLOD");
+    const uint32_t percent = REXCVAR_GET(mcla_traffic_lod_pct);
+    if (percent == 100) return;
+    f0.f64 = f0.f64 * (double(percent) / 100.0);
 }
 
 // Diagnóstico del coste de GPU en la capa guest. Los tres sitios que deciden el
