@@ -2,6 +2,7 @@
 #pragma once
 
 #include <rex/ppc.h>
+#include <cstdint>
 
 namespace mcla {
 
@@ -21,3 +22,8 @@ bool Hook_GameLeaveSession(rex::ppc::Register& r1);
 bool Hook_GameGetSession(rex::ppc::Register& r1, rex::ppc::Register& r2);
 
 } // namespace mcla
+
+// Feeds an Android key event (Windows VK code, as used by the guest's
+// byte_82825050 table) into the latch consumed by Hook_KeyboardFeed.
+// Defined at global scope like the generated Hook_* implementations.
+void FeedGuestKey(uint16_t vk, bool down);

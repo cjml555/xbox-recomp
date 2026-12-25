@@ -177,6 +177,22 @@ static bool MapAndroidKey(int androidKey, SDL_Keycode& key, SDL_Scancode& scanco
     return true;
 }
 
+// Windows VK code matching the guest's byte_82825050 table for MapAndroidKey's keys.
+static uint16_t AndroidKeyToVk(int androidKey) {
+    switch (androidKey) {
+        case 19: return 0x26;  // VK_UP
+        case 20: return 0x28;  // VK_DOWN
+        case 21: return 0x25;  // VK_LEFT
+        case 22: return 0x27;  // VK_RIGHT
+        case 61:
+        case 66: return 0x0D;  // VK_RETURN
+        case 67: return 0x1B;  // VK_ESCAPE
+        case 219: return 0xA0; // VK_LSHIFT
+        case 220: return 0xA1; // VK_RSHIFT
+        default: return 0;
+    }
+}
+
 // Drain queued UI-thread input and deliver it to the window/menu on the game
 // thread, where SDL and ImGui state belong.
 static void DrainInputQueue() {
@@ -239,6 +255,8 @@ static void DrainInputQueue() {
             SDL_Keycode key;
             SDL_Scancode scancode;
             if (!MapAndroidKey(e.keyCode, key, scancode)) continue;
+            const uint16_t vk = AndroidKeyToVk(e.keyCode);
+            if (vk) FeedGuestKey(vk, e.action == 0);
             SDL_Event event;
             std::memset(&event, 0, sizeof(event));
             event.type = (e.action == 0) ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
