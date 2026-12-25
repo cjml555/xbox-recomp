@@ -554,6 +554,24 @@ extern "C" void rex_sub_821C9108(PPCContext& ctx, uint8_t* base) {
 }
 
 
+// El compilador del juego materializa los "alloca" de tamaño variable con este
+// ayudante, que va tocando páginas de la pila para que el sistema la crezca
+// (sub_823DBFF4, llamado desde el generador de peatones). Registrarlo dice
+// cuánto pide esa ruta y con qué puntero de pila llega: es la diferencia entre
+// "el juego pide muchísimo" y "la pila del hilo es corta".
+extern "C" void __imp__rex_sub_823DBFF4(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_823DBFF4(PPCContext& ctx, uint8_t* base) {
+    if (REXCVAR_GET(mcla_ambient_probe)) {
+        static uint32_t n = 0;
+        if (++n <= 40) {
+            const int32_t neg = static_cast<int32_t>(ctx.r12.u32);
+            SDL_Log("[MCLA_Alloca] #%u r1=0x%08X r12=0x%08X (pide %d bytes) r11=0x%08X", n,
+                    ctx.r1.u32, ctx.r12.u32, -neg, ctx.r11.u32);
+        }
+    }
+    __imp__rex_sub_823DBFF4(ctx, base);
+}
+
 extern "C" void __imp__rex_sub_82460F08(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_82460F08(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
@@ -3099,6 +3117,7 @@ static constexpr uint32_t kAmbientZoneCount = 31u;
 // Campo + su desplazamiento dentro de la zona.
 static constexpr uint32_t kDensityFields[4] = {92u, 152u, 132u, 136u};  // peatón, aparcado, baja, alta
 static float g_density_stock[kAmbientZoneCount][4];
+static float g_density_written[kAmbientZoneCount][4];
 static bool g_density_captured[kAmbientZoneCount] = {};
 static uint32_t g_density_last_pct = 100;
 
@@ -3122,15 +3141,21 @@ static void MclaApplyAmbientDensity() {
             const float current = mcla::ReadGuestBEFloat(addr);
             if (!g_density_captured[i]) {
                 g_density_stock[i][f] = current;
-            } else if (target_scale != 1.0f && current > g_density_stock[i][f] * 1.01f) {
-                // El juego (o una recarga de tune) escribió otro valor: ese es el
-                // nuevo original, así que la escala no se compone.
+            } else if (current != g_density_written[i][f]) {
+                // Si el valor no es el que escribimos nosotros, lo escribió el
+                // juego (o recargó el tune): ese es el nuevo original. Comparar
+                // contra lo escrito y no contra "más grande que el original" es
+                // lo que evita componer la multiplicación: antes, cada frame
+                // tomaba mi propio valor como nuevo original y la densidad se iba
+                // a infinito — con ella el contador de peatones del juego, su
+                // alloca y la pila del hilo, de ahí el segfault.
                 g_density_stock[i][f] = current;
             }
             const float wanted = g_density_stock[i][f] * target_scale;
             if (current != wanted) {
                 mcla::WriteGuestBEFloat(addr, wanted);
             }
+            g_density_written[i][f] = wanted;
         }
         g_density_captured[i] = true;
     }
@@ -3153,6 +3178,17 @@ static void MclaProbeAmbientZones() {
     SDL_Log("[MCLA_AmbientProbe] manager=0x%08X permite(tráfico/peatones/aparcados)=%u/%u/%u",
             manager, base[0x8282A7C8u], base[0x8282A7C9u], base[0x8282A7CAu]);
     if (!manager) return;
+    // Resumen de muchas zonas en una línea: sirve para ver hasta dónde llega la
+    // tabla de verdad y dónde los valores dejan de ser plausibles.
+    char line[512];
+    int n = 0;
+    for (uint32_t i = 0; i < 12; ++i) {
+        const uint32_t z = manager + kAmbientZoneBase + i * kAmbientZoneStride;
+        n += snprintf(line + n, sizeof(line) - size_t(n), "%s%u:%.1f/%g", i ? " " : "", i,
+                      double(mcla::ReadGuestBEFloat(z + 8)), double(mcla::ReadGuestBEFloat(z + 92)));
+        if (n >= int(sizeof(line)) - 32) break;
+    }
+    SDL_Log("[MCLA_AmbientProbe] zonas spawn/peaton: %s", line);
     for (uint32_t i = 0; i < 3; ++i) {
         const uint32_t z = manager + kAmbientZoneBase + i * kAmbientZoneStride;
         SDL_Log("[MCLA_AmbientProbe] zona %u: spawn=%g unspawn=%g cull=%g peaton=%g "
