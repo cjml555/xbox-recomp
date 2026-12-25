@@ -1142,6 +1142,10 @@ void MenuSystem::RenderGraphicsMenu() {
     const ImVec2 mouse = io.MousePos;
     const bool tapped = io.MouseClicked[0];
     const float token_size = ImMin(30.0f, row_h * 0.55f);
+    // Cursor del menú: como en el juego, siempre hay una fila resaltada; el toque
+    // la mueve. Sin esto el resaltado solo aparecía con el dedo encima.
+    static int selected_row = 0;
+    if (selected_row >= int(rows.size())) selected_row = 0;
     float row_y = py + title_h + 6.0f;
     int activated = -1;
     int direction = 0;
@@ -1152,7 +1156,8 @@ void MenuSystem::RenderGraphicsMenu() {
         const ImVec2 rmax(px + panelW - 10.0f, row_y + row_h);
         const bool hovered = mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y &&
                              mouse.y <= rmax.y;
-        const bool selected = hovered;
+        if (hovered && tapped) selected_row = int(i);
+        const bool selected = int(i) == selected_row;
 
         if (selected) {
             dl->AddRectFilled(rmin, rmax, col_sel, 3.0f);
