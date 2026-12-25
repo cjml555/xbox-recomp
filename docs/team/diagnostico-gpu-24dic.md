@@ -204,3 +204,48 @@ Turnip instalado. La app ya guarda `vulkan_driver` y `use_custom_vulkan_driver`,
 `VK_ICD_FILENAMES` de MoltenVK en macOS). Probarlo exige una capa de carga al estilo adrenotools
 (dlopen del driver + enganche del loader) y un Turnip construido para a7xx: trabajo aparte, con la
 duda razonable de que ayude, porque el número de pases y barreras lo pone el port, no el driver.
+
+## 7. Por qué se abre un pase cada tres draws (25 dic, con instrumentación)
+
+El backend ya apunta el **motivo** de cada cierre de pase y clasifica el barrier que lo fuerza.
+Medido en free roam (640x360, sin MSAA), una ventana de 65 s con 4,0 actualizaciones/s:
+
+| por frame | valor |
+|---|---|
+| pases abiertos | 2.224 |
+| cierres por **barrera** | 2.142 (98 % de todos los cierres) |
+| cierres por cambio de render target | ~50 (2 %) |
+| cierres por **consulta de oclusión** | **0** |
+| barreras emitidas | 5.745 |
+| de ellas, **solo buffers** | **93,7 %** |
+| copias emitidas | 3.368 |
+| copias por cierre | **1,57** |
+
+**No son las consultas de oclusión** (cero cierres por su causa: el ajuste `occlusion_query_enable`
+no es la palanca, como sospechaba la repetición de la sección anterior). El patrón es otro:
+
+> el juego sube datos (buffers e imágenes) al vuelo; cada subida hace *barrier → cerrar el pase →
+  copiar → reabrir*, y eso pasa 1,57 copias por cierre.
+
+El barrier en sí no obliga a nada —uno de buffer es legal dentro de un pase—, pero la **copia** sí:
+`vkCmdCopyBuffer` y `vkCmdCopyBufferToImage` **no pueden** ejecutarse dentro de un pase de render. Con
+las subidas sueltas, el cierre es obligatorio.
+
+### El arreglo
+
+Agrupar las subidas: **una sola salida del pase por frame** —cerrar una vez, insertar todas las
+barreras y todas las copias, reabrir— en lugar de 2.142. Puntos a tocar:
+
+- `shared_memory.cpp` `UploadByteRanges` (ya agrupa rangos, pero hace un flush por llamada) y `Use()`.
+- `texture_cache.cpp` (509, 1611, 1711, 1743) — subida de texturas al vuelo.
+- `render_target_cache.cpp` (1285, 1344, 1364, 4651, 6138).
+
+**Ganancia esperada:** de ~2.200 pases/frame a unas decenas. Con el coste medido por pase
+(110–120 µs) el frame bajaría de 160–240 ms a ~30–50 ms: de 5 a **20–30 actualizaciones por segundo**.
+
+**Riesgo:** reordenar transferencias puede romper dependencias de datos (el juego lee lo que acaba de
+subir). Se hace con los contadores delante: "cierres por barrera" tiene que caer y "copias/s"
+mantenerse; si alguna textura sale corrupta, se ve en la captura.
+
+**Instrumentación dejada puesta** (útil para lo que venga): línea `GPU pases:` con los motivos,
+línea `GPU barreras:` con la composición, y el contador de copias en `GPU cmds:`.
