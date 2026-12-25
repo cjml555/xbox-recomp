@@ -743,8 +743,16 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
         // painting ownership from the guest output thread constantly, so both
         // threads serialized on the swapchain and produced ~350 ms stalls.
         if (g_presenter) {
+            // El menú del port se dibuja a mano, así que no pide repintado como
+            // el drawer de ImGui de serie: con el menú en pantalla hay que
+            // forzarlo, o la pantalla se queda con la última imagen —el menú
+            // responde por dentro pero no se ve, y desde fuera parece muerto—.
+            // Mientras corre el juego no se fuerza: ahí la salida del invitado ya
+            // provoca los repintados, y forzarlos hacía que los dos hilos se
+            // pelearan por la swapchain (~350 ms de espera).
+            const bool menu_visible = !mcla::GetMenus().IsGameRunning();
             const auto paint_start = std::chrono::high_resolution_clock::now();
-            g_presenter->PaintFromUIThread(/*force_paint=*/false);
+            g_presenter->PaintFromUIThread(/*force_paint=*/menu_visible);
             const auto paint_end = std::chrono::high_resolution_clock::now();
             g_paint_ms_window.push_back(
                 std::chrono::duration<float, std::milli>(paint_end - paint_start).count());

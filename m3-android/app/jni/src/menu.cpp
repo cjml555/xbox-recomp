@@ -684,6 +684,21 @@ void MenuSystem::RenderMainMenu() {
 
     float curY = py + btn_top;
 
+    {
+        // Una vez: los rectángulos reales de los botones, en píxeles del lienzo.
+        static bool logged_rects = false;
+        if (!logged_rects) {
+            logged_rects = true;
+            LOGI("Menu rects: display=%.0fx%.0f px=%.0f py=%.0f btnH=%.0f gap=%.0f pad=%.0f btnW=%.0f",
+                 displaySize.x, displaySize.y, px, py, btnH, gap, pad, btnW);
+            for (int i = 0; i < N; ++i) {
+                const float by = curY + i * (btnH + gap);
+                LOGI("  [%d] %s: x %.0f..%.0f  y %.0f..%.0f", i, items[i].label,
+                     px + pad, px + pad + btnW, by, by + btnH);
+            }
+        }
+    }
+
     // Pre-calc hover rect each frame so we know which item is hovered.
     ImVec2 mouse = io.MousePos;
     int hover_idx = -1;
@@ -727,6 +742,7 @@ void MenuSystem::RenderMainMenu() {
 
         // Click handling
         if (hovered && io.MouseClicked[0]) {
+            LOGI("Menu: item %d (%s) pulsado en %.0f,%.0f", i, items[i].label, mouse.x, mouse.y);
             items[i].action();
         }
     }
@@ -925,83 +941,304 @@ void MenuSystem::RenderLoadGameMenu() {
     ImGui::End();
 }
 
+// ============================================
+// Gráficos, con el aspecto del menú del propio juego (DISPLAY): panel oscuro,
+// título amarillo en mayúsculas, etiquetas a la izquierda, el valor a la derecha
+// entre flechas, marca para los interruptores y la fila elegida en barra
+// turquesa, con el pie VOLVER / ACEPTAR.
+//
+// Se dibuja a mano con la lista de dibujo en vez de con widgets: es la única
+// forma de clonar el aspecto, y de paso el toque se resuelve con rectángulos
+// grandes, que en un móvil es lo que se agradece.
+// ============================================
+namespace {
+
+// Una fila: `value` vacío = interruptor (se dibuja la marca). `change` recibe
+// -1 para la flecha izquierda y +1 para la derecha.
+struct GameRow {
+    const char* label;
+    std::string value;
+    bool is_bool = false;
+    bool on = false;
+    std::function<void(int)> change;
+};
+
+}  // namespace
+
 void MenuSystem::RenderGraphicsMenu() {
-    if (BeginLargeWindow("Gráficos")) {
-        RenderWindowButtonsTouch();
-        static int quality_idx = static_cast<int>(GetConfig().quality);
-        const char* quality_labels[] = {"Bajo", "Medio", "Alto", "Ultra", "Personalizado"};
-        if (ImGui::Combo("Calidad", &quality_idx, quality_labels, 5)) {
-            GetConfig().quality = static_cast<GraphicsQuality>(quality_idx);
-            switch (GetConfig().quality) {
+    {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            LOGI("Menu: RenderGraphicsMenu en pantalla");
+        }
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 display = io.DisplaySize;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImFont* font = io.Fonts->Fonts.Size > 0 ? io.Fonts->Fonts[0] : nullptr;
+    Config& cfg = GetConfig();
+
+    // Colores tomados de la captura del menú del juego.
+    const ImU32 col_panel  = IM_COL32(8, 8, 10, 235);
+    const ImU32 col_edge   = IM_COL32(160, 160, 170, 80);
+    const ImU32 col_title  = IM_COL32(242, 214, 38, 255);
+    const ImU32 col_label  = IM_COL32(240, 240, 244, 255);
+    const ImU32 col_dim    = IM_COL32(140, 142, 152, 255);
+    const ImU32 col_sel    = IM_COL32(0, 163, 163, 255);
+    const ImU32 col_sel_tx = IM_COL32(4, 22, 24, 255);
+    const ImU32 col_foot   = IM_COL32(6, 6, 8, 245);
+
+    if (m_backdrop_texture) {
+        dl->AddImage(m_backdrop_texture, ImVec2(0, 0), display, ImVec2(0, 0), ImVec2(1, 1),
+                     IM_COL32(255, 255, 255, 255));
+    }
+    dl->AddRectFilled(ImVec2(0, 0), display, IM_COL32(0, 0, 0, 160), 0);
+
+    // ── Las filas ───────────────────────────────────────────────────────────
+    static int quality_idx = static_cast<int>(cfg.quality);
+    static const char* kQuality[] = {"BAJO", "MEDIO", "ALTO", "ULTRA", "PERSONALIZADO"};
+    static const int kFps[] = {30, 60, 90, 120, 0};
+    static const char* kFpsLabel[] = {"30", "60", "90", "120", "SIN LIMITE"};
+
+    std::vector<GameRow> rows;
+    auto cycle_int = [](int value, const int* options, int count, int step) {
+        int idx = 0;
+        for (int i = 0; i < count; ++i) {
+            if (options[i] == value) idx = i;
+        }
+        idx = (idx + step + count) % count;
+        return options[idx];
+    };
+
+    {
+        GameRow r{"CALIDAD", kQuality[quality_idx], false, false, nullptr};
+        r.change = [&cfg](int step) {
+            quality_idx = (quality_idx + step + 5) % 5;
+            cfg.quality = static_cast<GraphicsQuality>(quality_idx);
+            switch (cfg.quality) {
                 case GraphicsQuality::Low:
-                    GetConfig().msaa_enabled = false;
-                    GetConfig().motion_blur = false;
-                    GetConfig().imposter_shadows = false;
+                    cfg.msaa_enabled = false;
+                    cfg.motion_blur = false;
+                    cfg.imposter_shadows = false;
                     break;
                 case GraphicsQuality::High:
-                    GetConfig().msaa_enabled = true;
-                    GetConfig().msaa_samples = 4;
+                    cfg.msaa_enabled = true;
+                    cfg.msaa_samples = 4;
                     break;
                 case GraphicsQuality::Ultra:
-                    GetConfig().msaa_enabled = true;
-                    GetConfig().msaa_samples = 8;
+                    cfg.msaa_enabled = true;
+                    cfg.msaa_samples = 8;
                     break;
                 default: break;
             }
-        }
-
-        static const int fps_options[] = {30, 60, 90, 120, 0};
-        static const char* fps_labels[] = {"30", "60", "90", "120", "Sin límite"};
-        int fps_idx = 3;
-        for (int i = 0; i < 5; ++i) {
-            if (fps_options[i] == GetConfig().target_fps) fps_idx = i;
-        }
-        if (ImGui::Combo("Límite de FPS", &fps_idx, fps_labels, 5)) {
-            GetConfig().target_fps = fps_options[fps_idx];
-        }
-
-        ImGui::Checkbox("VSync", &GetConfig().vsync);
-        ImGui::Checkbox("Motion Blur", &GetConfig().motion_blur);
-        ImGui::Checkbox("Impostor Shadows", &GetConfig().imposter_shadows);
-        ImGui::Checkbox("Desenfoque de fondo (DoF)", &GetConfig().dof_enabled);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Apagado quita el desenfoque por píxel del composite");
-        }
-        ImGui::Checkbox("Sombras", &GetConfig().shadows);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "Apagadas quita las cascadas del sol y la sombra de noche: en free roam son\n"
-                "-47 % de draws y casi el doble de velocidad de simulacion");
-        }
-        ImGui::Checkbox("Trafico ambiental", &GetConfig().ambient_traffic);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "Apagado no aparecen coches ni peatones nuevos; los que ya estan en la calle\n"
-                "siguen hasta salir de la zona (no se ve ningun teletransporte)");
-        }
-        ImGui::SliderInt("Detalle del trafico", &GetConfig().traffic_lod_pct, 50, 100, "%d %%");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "Distancia a la que los coches cambian a su modelo pobre. Menos es mas rapido");
-        }
-        ImGui::Checkbox("Rubber Banding", &GetConfig().rubber_banding);
-
-        ImGui::SliderFloat("FOV Scale", &GetConfig().fov_scale, 0.5f, 2.0f);
-        ImGui::SliderFloat("Gamma", &GetConfig().gamma, 0.5f, 2.0f);
-
-        RenderHudControls();
-
-        ImGui::Spacing();
-        if (ImGui::Button("Selector de Renderizador")) {
-            SwitchToState(MenuState::RendererSelector);
-        }
-
-        ImGui::Spacing();
-        if (ImGui::Button("Catálogo Vulkan")) {
-            SwitchToState(MenuState::VulkanCatalog);
-        }
+        };
+        rows.push_back(r);
     }
-    EndLargeWindow();
+    {
+        char buf[32];
+        int idx = 0;
+        for (int i = 0; i < 5; ++i) if (kFps[i] == cfg.target_fps) idx = i;
+        GameRow r{"LIMITE DE FPS", kFpsLabel[idx], false, false, nullptr};
+        r.change = [&cfg](int step) {
+            int cur = 0;
+            for (int i = 0; i < 5; ++i) if (kFps[i] == cfg.target_fps) cur = i;
+            cfg.target_fps = kFps[(cur + step + 5) % 5];
+        };
+        (void)buf;
+        rows.push_back(r);
+    }
+    auto bool_row = [&rows](const char* label, bool& field) {
+        GameRow r{label, "", true, field, nullptr};
+        r.change = [&field](int) { field = !field; };
+        rows.push_back(r);
+    };
+    bool_row("VSYNC", cfg.vsync);
+    bool_row("MOTION BLUR", cfg.motion_blur);
+    bool_row("IMPOSTOR SHADOWS", cfg.imposter_shadows);
+    bool_row("DESENFOQUE DE FONDO", cfg.dof_enabled);
+    bool_row("SOMBRAS", cfg.shadows);
+    bool_row("TRAFICO AMBIENTAL", cfg.ambient_traffic);
+    bool_row("RUBBER BANDING", cfg.rubber_banding);
+
+    auto percent_row = [&rows](const char* label, int& field, int lo, int hi, int step) {
+        GameRow r{label, std::to_string(field) + " %", false, false, nullptr};
+        r.change = [&field, lo, hi, step](int dir) {
+            field += dir * step;
+            if (field < lo) field = lo;
+            if (field > hi) field = hi;
+        };
+        rows.push_back(r);
+    };
+    percent_row("DETALLE DEL TRAFICO", cfg.traffic_lod_pct, 50, 100, 10);
+
+    auto scale_row = [&rows](const char* label, float& field, float lo, float hi, float step) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%.2fx", field);
+        GameRow r{label, buf, false, false, nullptr};
+        r.change = [&field, lo, hi, step](int dir) {
+            field += dir * step;
+            if (field < lo) field = lo;
+            if (field > hi) field = hi;
+        };
+        rows.push_back(r);
+    };
+    scale_row("DISTANCIA DE DIBUJO", cfg.draw_distance, 0.5f, 2.0f, 0.25f);
+
+    auto plain_row = [&rows](const char* label, float& field, float lo, float hi, float step) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%.2f", field);
+        GameRow r{label, buf, false, false, nullptr};
+        r.change = [&field, lo, hi, step](int dir) {
+            field += dir * step;
+            if (field < lo) field = lo;
+            if (field > hi) field = hi;
+        };
+        rows.push_back(r);
+    };
+    plain_row("CAMPO DE VISION", cfg.fov_scale, 0.75f, 1.5f, 0.05f);
+    plain_row("GAMMA", cfg.gamma, 0.75f, 1.5f, 0.05f);
+
+    {
+        GameRow r{"SELECTOR DE RENDERIZADOR", "", false, false, nullptr};
+        r.change = [this](int) { SwitchToState(MenuState::RendererSelector); };
+        rows.push_back(r);
+        GameRow v{"CATALOGO VULKAN", "", false, false, nullptr};
+        v.change = [this](int) { SwitchToState(MenuState::VulkanCatalog); };
+        rows.push_back(v);
+    }
+
+    // ── Medidas del panel ───────────────────────────────────────────────────
+    const float margin = 24.0f;
+    const float panelW = ImMin(1180.0f, display.x - margin * 2.0f);
+    const float px = (display.x - panelW) * 0.5f;
+    const float pad = 34.0f;
+    const float title_h = 68.0f;
+    const float footer_h = 58.0f;
+    const float avail_h = display.y - 88.0f - footer_h - title_h;
+    const float row_h = ImMax(40.0f, ImMin(58.0f, avail_h / float(rows.size())));
+    const float py = 44.0f;
+    const float panelH = title_h + row_h * float(rows.size()) + 12.0f;
+
+    dl->AddRectFilled(ImVec2(px + 5, py + 7), ImVec2(px + panelW + 5, py + panelH + 7),
+                      IM_COL32(0, 0, 0, 150), 16.0f);
+    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + panelW, py + panelH), col_panel, 16.0f);
+    dl->AddRect(ImVec2(px, py), ImVec2(px + panelW, py + panelH), col_edge, 16.0f, 0, 2.0f);
+
+    // ── Título ──────────────────────────────────────────────────────────────
+    const float title_size = 42.0f;
+    {
+        const char* bar = "II";
+        ImVec2 ts = font ? font->CalcTextSizeA(title_size, 9999, -1.0f, bar)
+                         : ImVec2(title_size, title_size);
+        dl->AddText(font, title_size, ImVec2(px + pad, py + (title_h - ts.y) * 0.5f), col_title, bar);
+        dl->AddText(font, title_size, ImVec2(px + pad + ts.x + 22.0f, py + (title_h - ts.y) * 0.5f),
+                    col_title, "GRAFICOS");
+        dl->AddRectFilled(ImVec2(px + pad, py + title_h - 4.0f),
+                          ImVec2(px + panelW - pad, py + title_h - 1.0f), col_title, 1.0f);
+    }
+
+    // ── Filas, con el toque resuelto por rectángulos ────────────────────────
+    const ImVec2 mouse = io.MousePos;
+    const bool tapped = io.MouseClicked[0];
+    const float token_size = ImMin(30.0f, row_h * 0.55f);
+    float row_y = py + title_h + 6.0f;
+    int activated = -1;
+    int direction = 0;
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const GameRow& row = rows[i];
+        const ImVec2 rmin(px + 10.0f, row_y);
+        const ImVec2 rmax(px + panelW - 10.0f, row_y + row_h);
+        const bool hovered = mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y &&
+                             mouse.y <= rmax.y;
+        const bool selected = hovered;
+
+        if (selected) {
+            dl->AddRectFilled(rmin, rmax, col_sel, 3.0f);
+        }
+        const ImU32 text_col = selected ? col_sel_tx : col_label;
+
+        // Etiqueta
+        ImVec2 ls = font ? font->CalcTextSizeA(token_size, 9999, -1.0f, row.label)
+                         : ImVec2(strlen(row.label) * token_size * 0.6f, token_size);
+        dl->AddText(font, token_size,
+                    ImVec2(rmin.x + 22.0f, row_y + (row_h - ls.y) * 0.5f), text_col, row.label);
+
+        if (row.is_bool) {
+            // La marca, como la casilla del juego.
+            const float bx = rmax.x - 56.0f;
+            const float by = row_y + row_h * 0.5f - 15.0f;
+            dl->AddRect(ImVec2(bx, by), ImVec2(bx + 30.0f, by + 30.0f),
+                        selected ? col_sel_tx : IM_COL32(200, 200, 208, 220), 4.0f, 0, 2.0f);
+            if (row.on) {
+                dl->AddLine(ImVec2(bx + 7, by + 16), ImVec2(bx + 13, by + 22),
+                            selected ? col_sel_tx : IM_COL32(235, 235, 240, 255), 3.5f);
+                dl->AddLine(ImVec2(bx + 13, by + 22), ImVec2(bx + 24, by + 8),
+                            selected ? col_sel_tx : IM_COL32(235, 235, 240, 255), 3.5f);
+            }
+            if (hovered && tapped) {
+                activated = int(i);
+                direction = 1;
+            }
+        } else if (!row.value.empty()) {
+            // Valor a la derecha, con flechas.
+            ImVec2 vs = font ? font->CalcTextSizeA(token_size, 9999, -1.0f, row.value.c_str())
+                             : ImVec2(row.value.size() * token_size * 0.6f, token_size);
+            const float vy = row_y + (row_h - vs.y) * 0.5f;
+            const float arrow_x = rmax.x - 190.0f;
+            const float nx = ImMax(arrow_x + vs.x + 34.0f, rmax.x - 44.0f);
+            dl->AddText(font, token_size, ImVec2(arrow_x, vy),
+                        selected ? col_sel_tx : col_dim, "<");
+            dl->AddText(font, token_size, ImVec2(nx, vy),
+                        selected ? col_sel_tx : col_dim, ">");
+            dl->AddText(font, token_size, ImVec2(arrow_x + 26.0f, vy), text_col, row.value.c_str());
+
+            if (hovered && tapped) {
+                activated = int(i);
+                direction = (mouse.x < arrow_x + 20.0f) ? -1 : 1;
+            }
+        } else {
+            // Fila de navegación (abre otra pantalla).
+            if (hovered && tapped) {
+                activated = int(i);
+                direction = 1;
+            }
+        }
+        row_y += row_h;
+    }
+
+    // ── Pie: VOLVER / ACEPTAR, como el juego ────────────────────────────────
+    const float fy = display.y - footer_h - 14.0f;
+    dl->AddRectFilled(ImVec2(px, fy), ImVec2(px + panelW, fy + footer_h), col_foot, 10.0f);
+    auto square = [&](float x, const char* glyph, const char* text, ImU32 colour) {
+        const float cy = fy + footer_h * 0.5f;
+        dl->AddRectFilled(ImVec2(x, cy - 15.0f), ImVec2(x + 30.0f, cy + 15.0f), colour, 6.0f);
+        if (font) {
+            ImVec2 gs = font->CalcTextSizeA(26.0f, 9999, -1.0f, glyph);
+            dl->AddText(font, 26.0f, ImVec2(x + 15.0f - gs.x * 0.5f, cy - gs.y * 0.5f),
+                        IM_COL32(10, 10, 12, 255), glyph);
+        }
+        dl->AddText(font, 28.0f, ImVec2(x + 40.0f, cy - 15.0f), col_label, text);
+    };
+    const float back_x = px + pad;
+    square(back_x, "B", "VOLVER", IM_COL32(214, 48, 48, 255));
+    square(px + panelW - pad - 250.0f, "A", "ACEPTAR", IM_COL32(60, 190, 80, 255));
+
+    const bool back_hover = mouse.x >= back_x - 10.0f && mouse.x <= back_x + 200.0f &&
+                            mouse.y >= fy && mouse.y <= fy + footer_h;
+    if (back_hover && tapped) {
+        NavigateBack();
+    } else if (mouse.x >= px + panelW - pad - 270.0f && mouse.x <= px + panelW - pad &&
+               mouse.y >= fy && mouse.y <= fy + footer_h && tapped) {
+        GetConfig().Save();
+        NavigateBack();
+    }
+
+    // Cambio efectivo de la fila tocada (una sola por frame, como un mando).
+    if (activated >= 0 && rows[activated].change) {
+        rows[activated].change(direction);
+    }
 }
 
 void MenuSystem::RenderLanguageMenu() {
