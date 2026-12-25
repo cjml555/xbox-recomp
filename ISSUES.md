@@ -12,10 +12,8 @@ Seguimiento de issues abiertas del proyecto MCLA Recomp — Android.
 | #004 | Mapeo de controles táctiles | Abierto | Media | Coder |
 | #005 | Funciones MMIO no mapeadas | Abierto | Media | Coder |
 | #006 | Dithered alpha en sombras (artístico) | Abierto | Baja | Coder |
-| #009 | game_hooks.cpp: 283 funciones hook stub (bloquea M4) | Abierto | Crítica | Coder |
-| #010 | Rutas absolutas en CMake (portabilidad) | Abierto | Alta | Coder |
-| #011 | Manifest exige GLES 3.0/AEP required en app Vulkan-only | Abierto | Media | Coder |
-| #012 | Inconsistencia C++20 vs C++23 en CMake de la app | Abierto | Media | Coder |
+| #009 | game_hooks.cpp: 123/124 `Hook_*` sin lógica de juego (fidelidad/jugabilidad) | Abierto | Crítica | Coder |
+| #013 | `libdolphin.so` no encontrado (aviso no bloqueante) | Abierto | Baja | Coder / QA |
 
 ---
 
@@ -102,41 +100,42 @@ Seguimiento de issues abiertas del proyecto MCLA Recomp — Android.
 - **Estado:** Abierto
 - **Prioridad:** Crítica
 - **Responsable:** Coder
-- **Descripción:** De las funciones hook de `m3-android/app/jni/src/game_hooks.cpp`, 283 son stubs que solo registran un log ("Hook_X called - stub") sin implementar la lógica del juego (verificado por conteo directo en auditoría 2026-11-20; el informe de auditoría citaba ~452, cifra no reproducida en el fuente actual). Sin hooks reales (save/Load, rendering, input del motor) el boot de M4 no puede llegar a título visible. Además `updater.cpp` tiene el parseo JSON sin implementar y hay TODOs en `shader_generator.cpp` (generación de binario de shader) y `vulkan_catalog.cpp` (instalación/desinstalación de drivers).
+- **Descripción:** `m3-android/app/jni/src/game_hooks.cpp` (`HEAD = 441b4b3`) define 124 símbolos `Hook_*`: 4 de pump-wake funcionales (`Hook_PumpWake` con `wait_for`/condición, `Hook_PumpWakeRingWait`, `Hook_PumpWakeMixerDone`, `Hook_PumpWakeSlotFreed`) y el resto sin lógica de juego (96 con `[Stub] … (no-op on Android)`, 26 con "hook installed" y sin lógica, más hooks de diagnóstico/return `false`). Hay 237 llamadas a `LogStubOnce`. El dato histórico de "283 stubs" / "~452 `(void)`" viene de un conteo de ocurrencias sobre un archivo de 42 KB en `m3-android/AUDITORIA_M3.md` (20 nov 2026); hoy `stubx` = 0 y no se reproduce como conteo de funciones. M4 ya se alcanzó el 24 dic (arranque, menú, título y gameplay; ~45–52 FPS reales presentados), por lo que estos stubs no bloquean el boot pero sí la fidelidad y la jugabilidad completa (save/load, sistemas del motor). Además `updater.cpp` tiene el parseo JSON sin implementar (l. 76) y hay TODOs en `shader_generator.cpp` (l. 49) y `vulkan_catalog.cpp` (l. 31, 37).
 - **Mitigación:**
   - Portar los hooks equivalentes de LARecomp/mcla-recomp (`larecomp-ref`) priorizando los críticos para boot
+  - Priorizar por ruta de arranque y clasificar en `docs/team/hooks-triage.md`
   - Implementar updater (parseo JSON) y shader generator real
   - Completar instalación de drivers Turnip en vulkan_catalog
-- **Referencia:** Auditoría 2026-11-20 (CHANGELOG.md, TIMELINE.md); PROGRESS.md §M3 gaps
+- **Referencia:** `docs/team/hooks-triage.md`, `docs/team/coder-build.md`, `docs/team/estado.md`; PROGRESS.md §M3 gaps
 
 ### #010 — Rutas absolutas en CMake (portabilidad)
-- **Estado:** Abierto
+- **Estado:** Cerrado (2026-12-21 — verificado en el árbol y commiteado en `1d38321`)
 - **Prioridad:** Alta
 - **Responsable:** Coder
-- **Descripción:** `m3-android/app/jni/CMakeLists.txt` contiene rutas absolutas hardcodeadas a `/home/jhona/...` (NDK base, `REXSDK_DIR`, `GENERATED_DIR`, `RUNTIME_LIB_DIR`, `XEX_SOURCE`). El build no es reproducible en otra máquina ni en CI.
-- **Mitigación:**
-  - Sustituir por variables de entorno / cache variables con defaults relativos (`$ENV{ANDROID_NDK_HOME}`, `${CMAKE_CURRENT_SOURCE_DIR}/../../..`)
-  - Documentar las variables requeridas en README.md
-- **Referencia:** Auditoría 2026-11-20; m3-android/app/jni/CMakeLists.txt líneas 20, 28, 47, 140, 239
+- **Descripción:** `m3-android/app/jni/CMakeLists.txt` no contiene rutas `/home/jhona` (0 coincidencias); localiza el NDK desde `$ANDROID_NDK_HOME` o un SDK con `ndk/26.1.10909125` (l. 14–18). `android-clang18-toolchain.cmake` también fue parametrizado (`CLANG_18_ROOT`, `ANDROID_NDK_HOME`/`ANDROID_NDK`, `ANDROID_NDK_SYSROOT`, 0 coincidencias con `/home/jhona`), aunque no lo usa Gradle/AGP. Las cachés `.cxx/*/CMakeCache.txt` pueden contener rutas absolutas, pero son gitignoradas.
+- **Referencia:** `docs/team/coder-build.md`; `docs/team/estado.md` §4
 
 ### #011 — Manifest exige GLES 3.0/AEP required en app Vulkan-only
-- **Estado:** Abierto
+- **Estado:** Cerrado (2026-12-21 — verificado)
 - **Prioridad:** Media
 - **Responsable:** Coder
-- **Descripción:** `AndroidManifest.xml` declara `glEsVersion="0x00030000" required="true"` y `android.hardware.opengles.aep required="true"`, mientras que `android.hardware.vulkan.version` figura `required="false"`. La app renderiza por Vulkan (+ Turnip); exigir GLES 3.0/AEP como requisito filtra dispositivos compatibles en Play Store y contradice el backend real.
-- **Mitigación:**
-  - Marcar GLES/AEP como `required="false"` (o eliminarlos si no se usan)
-  - Declarar Vulkan como requisito real según el backend soportado
-- **Referencia:** Auditoría 2026-11-20; m3-android/app/src/main/AndroidManifest.xml
+- **Descripción:** `AndroidManifest.xml` (l. 13–14) declara Vulkan `required="true"` v0x00020000 y `opengles.aep required="false"`; no contiene `glEsVersion` (0 coincidencias). La app es Vulkan-only y el manifiesto no filtra dispositivos por GLES/AEP.
+- **Referencia:** `docs/team/coder-build.md` §1; `docs/team/estado.md` §4
 
 ### #012 — Inconsistencia C++20 vs C++23 en CMake de la app
-- **Estado:** Abierto
+- **Estado:** Cerrado (2026-12-21 — verificado)
 - **Prioridad:** Media
 - **Responsable:** Coder
-- **Descripción:** `m3-android/app/jni/CMakeLists.txt` fija `CMAKE_CXX_STANDARD 20` (línea 5) pero exige `target_compile_features(mcla_main PRIVATE cxx_std_23)` (línea 132). El código generado por ReXGlue requiere C++23; la mezcla puede producir flags contradictorios según el orden de evaluación y confundir el estándar real del build.
-- **Mitigación:**
-  - Unificar en C++23 (`set(CMAKE_CXX_STANDARD 23)`) y eliminar la duplicidad con `cxx_std_23`, o documentar por qué se mantiene ambas
-- **Referencia:** Auditoría 2026-11-20; M2_VERIFICATION_REPORT.md (C++23 requerido por el SDK)
+- **Descripción:** `m3-android/app/jni/CMakeLists.txt` fija `CMAKE_CXX_STANDARD 23` + `REQUIRED ON` (l. 5–6) y no usa `cxx_std_23` duplicado (0 coincidencias). `build.gradle.kts` retiró `-std=c++2b` y fija `ndkVersion = "26.1.10909125"`. El build usa `-std=gnu++2b` desde CMake.
+- **Referencia:** `docs/team/coder-build.md` §1–2; `docs/team/estado.md` §4
+
+### #013 — libdolphin.so no encontrado (aviso no bloqueante)
+- **Estado:** Abierto (observado 2026-12-24)
+- **Prioridad:** Baja
+- **Responsable:** Coder / QA
+- **Descripción:** logcat muestra `Unable to open libdolphin.so: dlopen failed: library "libdolphin.so" not found.` durante el arranque. No detuvo el inicio ni el menú; su impacto real no está medido.
+- **Mitigación:** confirmar si `libdolphin.so` se necesita para algún camino (audio/XMA o plugins) o si el aviso es inofensivo; si se necesita, empaquetarlo o cargarlo por ruta definitiva.
+- **Referencia:** `adb logcat -d` del 2026-12-24; `docs/team/estado.md` §3
 
 ---
 
@@ -146,6 +145,9 @@ Seguimiento de issues abiertas del proyecto MCLA Recomp — Android.
 |----|--------|--------|-----------------|
 | #007 | Dependencia libtinfo.so.5 faltante para Clang 18 | Cerrado (ya no bloquea; binario host funcional sin la librería) | 2026-11-20 |
 | #008 | XEX del juego no disponible para codegen | Cerrado (XEX proporcionado; codegen completado) | 2026-11-20 |
+| #010 | Rutas absolutas en CMake (portabilidad) | Cerrado (corregido en árbol y verificado) | 2026-12-21 |
+| #011 | Manifest exige GLES 3.0/AEP required en app Vulkan-only | Cerrado (corregido en manifiesto y verificado) | 2026-12-21 |
+| #012 | Inconsistencia C++20 vs C++23 en CMake de la app | Cerrado (C++23 unificado y verificado) | 2026-12-21 |
 
 ---
 

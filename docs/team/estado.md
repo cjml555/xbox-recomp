@@ -165,7 +165,7 @@ Comandos y resultados del 2026-12-24 (hora local del dispositivo; el host mostr�
 
 ## 7. Propuestas de edición (NO aplicadas)
 
-> Todo lo de esta sección es propuesta para decisión del administrador. No se ha modificado ningún archivo.
+> Estado histórico: esta sección recoge las propuestas del 24-dic-2026 para decisión del administrador. **Actualizado posteriormente el 24-dic-2026:** con autorización del administrador se aplicaron a `PROGRESS.md`, `ISSUES.md`, `README.md` y `TEAM.md`, adaptadas a `1d38321` (cambios de build y toolchain ya commiteados) y luego a `256ef97` (README rediseñado con capturas y M4 alcanzado).
 
 ### 7.1 `PROGRESS.md`
 
@@ -299,3 +299,4 @@ El 2026-12-24 se comprobó con `adb`: Motorola Edge 50 Fusion (Android 16) conec
 | 2026-12-24 | ~11:40 CST | Lectura de `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md`; conteos de archivos; `git status/diff`; `adb devices`, `getprop`, `dumpsys package`, `pm path`, `sha256sum`, `logcat`, `screencap` | Base verificada de la oleada; sin aplicar cambios a `PROGRESS.md`/`ISSUES.md` |
 | 2026-12-24 | ~11:45 CST | Creación de `docs/team/README.md` y de esta ficha | Inicio del índice y estado base |
 | 2026-12-24 | cierre de jornada | Actualización con el avance de optimización: reloj 21 % → 35–36 %, frame step 590 → 348 ms, mapa-sombra, fences ARM64, ARMv8.2-A, `pump_wake_on_demand` e instrumentación (§1.1); detalle en `cronologia-optimizacion-24dic.md` | Documentador |
+| 2026-12-24 | posterior | Aplicación de las propuestas de §7 a `PROGRESS.md`, `ISSUES.md`, `README.md` y `TEAM.md` (adaptadas a `1d38321`) con autorización del administrador | Sincronización documental |
