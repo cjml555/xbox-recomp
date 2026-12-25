@@ -249,3 +249,42 @@ mantenerse; si alguna textura sale corrupta, se ve en la captura.
 
 **Instrumentación dejada puesta** (útil para lo que venga): línea `GPU pases:` con los motivos,
 línea `GPU barreras:` con la composición, y el contador de copias en `GPU cmds:`.
+
+## 8. Quién cierra el pase: la subida de páginas de memoria compartida (25 dic)
+
+Etiquetados los puntos de descarga del backend (`VkNoteFlushSite`), una corrida en free roam
+(640x360, sin MSAA, 5,5 actualizaciones/s) reparte así **13.842 cierres/s**:
+
+| origen | por segundo | % |
+|---|---|---|
+| **subida de páginas de memoria compartida** (`UploadRanges`) | **12.218** | **88,3 %** |
+| texturas, camino b (carga con conversión) | 717 | 5,2 % |
+| texturas, camino d (`LoadTextureData`, copia buffer→imagen) | 397 | 2,9 % |
+| volcado de EDRAM | 252 | 1,8 % |
+| resolves | 242 | 1,7 % |
+| profundidad | 16 | 0,1 % |
+
+Es decir: **~2.400 subidas de páginas por frame**, cada una cerrando el pase. El disparador está en
+`texture_cache` (línea 576, `RequestRanges` en lote por draw): MCLA escribe memoria del guest
+constantemente (mundo en streaming) y cada página invalidada se vuelve a subir en el siguiente
+muestreo de textura. La heurística de "páginas calientes" (`shared_memory_hot_page_faults`) ya está
+**a 0**, así que no es eso: son invalidaciones reales.
+
+Y el motivo de que cada subida cierre el pase es la **copia**: `vkCmdCopyBuffer` no puede ejecutarse
+dentro de un pase de render. El barrier de buffer sí podría quedarse dentro.
+
+### El arreglo que sale de aquí
+
+Quitar la copia. Dos caminos, en orden de riesgo:
+
+1. **Copia cero por barrera de host**: el buffer de memoria compartida se crea en memoria
+   `DEVICE_LOCAL | HOST_VISIBLE` (en este SoC, Adreno, la memoria es unificada, así que existe),
+   mapeado de forma persistente. La subida pasa a ser un `memcpy` de host (sin comando) más **un**
+   barrier de host→GPU por lote, que sí puede ir dentro del pase. Desaparece el 88 % de los cierres
+   y las ~3.400 copias por frame.
+2. **Copia cero total**: que el buffer de Vulkan *sea* la memoria del guest (se elimina también el
+   `memcpy` y todo el aparato de páginas válidas y watches). Es el camino bonito y el más profundo.
+
+Riesgo del camino 1: los datos escritos por el guest a mitad de frame deben verse antes del draw que
+los muestrea; se resuelve vaciando el lote de barreras justo antes de cada draw (una barrera, sin
+copia ni cierre), no al principio del envío.
