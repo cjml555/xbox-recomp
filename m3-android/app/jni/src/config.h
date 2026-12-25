@@ -73,7 +73,12 @@ struct Config {
     // Frame pace cap for the game loop; 0 = uncapped. 60 keeps heat and one-core
     // saturation in check on phones while still feeling smooth.
     int target_fps = 60;
-    bool msaa_enabled = true;
+    // MSAA del juego (Patch_DisableMSAA). Apagado por defecto en Android: con 4
+    // muestras la escena no cabe en la EDRAM, el tiling predicado la parte en dos
+    // pasadas y la GPU paga casi el doble. Medido en el título, ventanas de 95 s:
+    // con MSAA el tick mediano es 536 ms y el reloj del mundo avanza al 34 %;
+    // sin MSAA, 113-191 ms y 60-82 %. El interruptor de Gráficos manda.
+    bool msaa_enabled = false;
     int msaa_samples = 4;
     bool motion_blur = true;
     bool imposter_shadows = true;
