@@ -94,6 +94,20 @@ Objetivo: pasar de «arranca a ~60 FPS de contador» a entender por qué el jueg
 4. Comparar con LARecomp el resto de hooks (`job_workers`, `frame_pacing`, `fence_spin`) y portar
    el *frame pacing* (paso planificado) y las métricas de hitch.
 
+### Hallazgos nuevos (cierre de jornada)
+
+- El semáforo `0xF8000498` es el **slot 294** de `ObjectTable`, tipo
+  `XObject::Type::Semaphore`. Lo libera `NtReleaseSemaphore` desde un **único call-site del
+  guest**: `rex_sub_821CC800` (`larecomp_recomp.102.cpp:3218`) → `821C9108` (*Signal* genérico:
+  `if obj == 0 return`, `NtReleaseSemaphore(obj, 1)`) → `8244ED10` →
+  `__imp__NtReleaseSemaphore`. `821C9108` tiene **97 call-sites**.
+- El hilo que espera lo identifica: es `0x821BC910` (handle `0xF8000508`, vía trampolín
+  `XapiThreadStartup` `0x82460F08`, `ctx->[r4]=821BC910`). Espera en `821C90C0` dentro de
+  `RtlEnterCriticalSection`/`LeaveCriticalSection` (`821C8F08`/`821C8F70`) y libera desde
+  `821CC800`. Esto responde al paso 1 anterior.
+- El hilo principal `0x003DD500` también libera el semáforo: **28 veces** en la medición.
+- La campana de espera medida es de **50–80 ms**.
+
 ## Commits (repo principal)
 
 `7542617` README FPS · `9ee353e` instrumentación perf/zero-frame · `015b2d6` (sdk) mapa-sombra ·
