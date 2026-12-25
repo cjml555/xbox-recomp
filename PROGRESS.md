@@ -1,13 +1,14 @@
 # Progreso del Proyecto MCLA Recomp Android
 
-Estado actual al 20 de noviembre de 2026 - Auditoría técnica completa (M0–M3 verificados)
+Estado actual al 24 de diciembre de 2026 - M4 alcanzado, M5 en curso
+(alineado con `README.md` en `256ef97`; capturas en `docs/screenshots/`)
 
 ## Resumen Ejecutivo
 
-**Fase actual:** M3 — App Android (integración completa) → M4 Boot en dispositivo  
-**Progreso general:** ~55% completado (M0 y M1 finalizados, M2 ~95%, M3 ~80%)  
-**Bloqueantes activos:** 0 críticos (XEX y libtinfo resueltos; quedan gaps funcionales de M3)  
-**Próximo objetivo:** M4 — Boot test en hardware real (Motorola Edge 50 Fusion conectado)
+**Fase actual:** M4 — Boot en hardware real ✅ alcanzado → M5 — Audio y rendimiento 🔄 en curso  
+**Progreso general:** no recalculado (dato heredado de 2026-11-20: ~55%)  
+**Bloqueantes activos:** 0 críticos para arranque; gaps funcionales: `updater.cpp`, `shader_generator.cpp` y `vulkan_catalog.cpp` con stub/TODO; 123 de 124 funciones `Hook_*` sin lógica de juego (fidelidad/jugabilidad)  
+**Evidencia del 2026-12-24:** Motorola Edge 50 Fusion (Android 16) arranca hasta menú, título y gameplay; capturas en `docs/screenshots/` (`launcher.png`, `loading.png`, `logo.png`, `title.png`, `title-los-angeles.png`); runtime `xstart 0x821322B8`, Vulkan y AAudio OK. El README (`7542617`) corrigió la medición: ~45–52 FPS reales presentados (HUD del bucle marcaba ~60; picos de frametime ~150 ms en título).
 
 ---
 
@@ -18,10 +19,10 @@ Estado actual al 20 de noviembre de 2026 - Auditoría técnica completa (M0–M3
 | M0 | Entorno | ✅ Completado | Coder | 2026-11-18 | 2026-11-18 | 100% | Toolchain verificada |
 | M1 | SDK ReXGlue ARM64 | ✅ Completado | Coder | 2026-11-18 | 2026-11-18 | 100% | librexruntime.so generado |
 | M2 | Codegen MCLA | 🔄 En progreso | Coder | 2026-11-19 | — | ~95% | Codegen completo (29,797 funciones); falta validación de funciones fallidas y hacks LARecomp |
-| **M3** | **App Android** | **🔄 En progreso** | **Coder** | **2026-11-19** | **—** | **~80%** | **Integración completa y compilando; APK debug 55 MB; gaps funcionales pendientes** |
-| M4 | Boot en dispositivo | ⏳ Próximo | Coder | — | — | 0% | Motorola Edge 50 Fusion conectado |
-| M5 | Jugabilidad y tuning | ⏳ Pendiente | Coder | — | — | 0% | Meta: 30 min sin crash |
-| M6 | QA + entrega | ⏳ Pendiente | QA | — | — | 0% | Entrega final |
+| **M3** | **App Android** | **✅ Integración y build OK (gaps funcionales abiertos)** | **Coder** | **2026-11-19** | **—** | **~80% (heredado)** | **120 particiones en `libmcla_main.so` (34.802.752 B); APK 57.312.943 B instalado / 40.808.125 B rebuild limpio; 123/124 `Hook_*` no-op; updater/shader/vulkan con stub/TODO** |
+| M4 | Boot en dispositivo | ✅ Alcanzado | Coder / QA | — | 2026-12-24 | **sin % formal** | **Motorola Edge 50 Fusion, Android 16; arranque, menú, título y gameplay (~45–52 FPS reales presentados); evidencia en `docs/screenshots/`** |
+| M5 | Audio y rendimiento | 🔄 En curso | Coder | 2026-12-24 | — | 0% | AAudio estable; optimización CPU/GPU en curso (reloj de juego 21%→35–36%, frame step 590→348 ms; ver `docs/team/cronologia-optimizacion-24dic.md`); meta: 30 min sin crash y ≥30 FPS |
+| M6 | QA + entrega | ⏳ Pendiente | QA | — | — | 0% | Entrega final (release/firma, docs, gráficos) |
 
 ---
 
@@ -93,28 +94,34 @@ Estado actual al 20 de noviembre de 2026 - Auditoría técnica completa (M0–M3
 
 **Completado:**
 - [x] MainActivity.java + JNI bridge (`jni_bridge.cpp`)
-- [x] JNI exporta 16 símbolos `Java_com_mcla_recomp_MainActivity_*` (verificado con `nm`)
+- [x] JNI exporta 17 métodos nativos `Java_com_mcla_recomp_MainActivity_*` (verificado por código; la tabla anterior reportaba 16)
 - [x] CMake GLOB de los 120 `larecomp_recomp.N.cpp` integrado en `libmcla_main.so`
-- [x] `libmcla_main.so` compilado: 34.6 MB (stripped, arm64-v8a)
-- [x] **APK debug generado:** `m3-android/app/build/outputs/apk/debug/app-debug.apk` (55 MB)
+- [x] `libmcla_main.so` compilado: 34.802.752 B (stripped, arm64-v8a; 34.803.480 B en el rebuild limpio de `coder-build.md`)
+- [x] **APK debug generado:** `m3-android/app/build/outputs/apk/debug/app-debug.apk` (57.312.943 B instalado y verificado en device; rebuild limpio posterior de 40.808.125 B en `docs/team/coder-build.md`, aún no instalado)
 - [x] Crash logger (`crash_logger.cpp`), config manager (`config.cpp`), menú (`menu.cpp`)
 - [x] Gamepad manager (`gamepad_manager.cpp`)
 - [x] Estructura de shader generator, vulkan catalog, updater y game hooks presente
 
-**Gaps funcionales pendientes (ver ISSUES #009–#012):**
-- [ ] `game_hooks.cpp`: 283 funciones hook son stubs (solo loguean "called - stub") — crítico para M4 (ISSUE #009)
+**Gaps funcionales pendientes (ver ISSUES #009 y #013):**
+- [ ] `game_hooks.cpp`: 124 funciones `Hook_*` (estado en `HEAD 441b4b3`): 4 de pump-wake funcionales (`Hook_PumpWake`, `Hook_PumpWakeRingWait`, `Hook_PumpWakeMixerDone`, `Hook_PumpWakeSlotFreed`), el resto sin lógica de juego (96 con `[Stub] … no-op on Android`, 26 con "hook installed" y sin lógica, más hooks de diagnóstico/return `false`). 237 llamadas a `LogStubOnce`. M4 ya alcanzado; sigue siendo gap de fidelidad/jugabilidad (ISSUE #009). Ver `docs/team/hooks-triage.md`.
 - [ ] `updater.cpp`: parseo JSON sin implementar (stub)
 - [ ] `shader_generator.cpp`: TODO — generación/escritura real de binario de shader
 - [ ] `vulkan_catalog.cpp`: TODOs — instalación/desinstalación de drivers Turnip
-- [ ] Rutas absolutas `/home/jhona/...` en CMake (portabilidad, ISSUE #010)
-- [ ] Manifest exige GLES 3.0/AEP `required=true` en app Vulkan-only (ISSUE #011)
-- [ ] Inconsistencia C++20 (`CMAKE_CXX_STANDARD`) vs C++23 (`cxx_std_23`) en CMake (ISSUE #012)
-- [ ] Storage/ISO access (SAF + zero-copy fd) y audio AAudio: validación funcional en device
+- [x] Rutas absolutas `/home/jhona/...` en CMake: 0 coincidencias en `m3-android/app/jni/CMakeLists.txt` y `android-clang18-toolchain.cmake` (corregido; #010 cerrado)
+- [x] Manifest con GLES 3.0/AEP `required=true`: sin `glEsVersion`; `opengles.aep required="false"`; Vulkan `required="true"` (corregido; #011 cerrado)
+- [x] Inconsistencia C++20 vs C++23: `CMAKE_CXX_STANDARD 23` + `REQUIRED ON` (l. 5–6); sin `cxx_std_23` duplicado (corregido; #012 cerrado)
+- [ ] Validación funcional de storage/ISO (SAF + zero-copy fd) y audio AAudio en juego (AAudio abre a 48 kHz; falta prueba de salida durante gameplay)
 
 ---
 
-### ⏳ M4-M6 (PENDIENTES)
-M4 es el próximo hito: boot test en hardware real. **Motorola Edge 50 Fusion conectado** y disponible para pruebas. Dependientes de cerrar gaps funcionales de M3. Ver PLAN.md para criterios de aceptación detallados.
+### ✅ M4 — Boot en dispositivo (ALCANZADO, 24-dic-2026)
+Motorola Edge 50 Fusion (Android 16): arranque, menú, pantalla de carga, título y gameplay con capturas en `docs/screenshots/`; ~45–52 FPS reales presentados (HUD del bucle marcaba ~60; picos de frametime ~150 ms en título), `Runtime initialized (xstart at 0x821322B8)`, Vulkan y `AAUDIO_SELFTEST OK`. Protocolo de referencia: `docs/team/m4-protocol.md`. Los gaps de hooks siguen abiertos para fidelidad de juego (ISSUE #009).
+
+### 🔄 M5 — Audio y rendimiento (EN CURSO)
+Audio AAudio estable (mezclador 187,5 Hz, `audio_maxqframes=16`, sin underruns tras arranque) y optimización CPU/GPU (límite de FPS 30/60/90/120/sin límite, fence wait con suspensión). Avance de cierre de jornada (24-dic, `441b4b3`): reloj de juego 21%→35–36%, frame step 590→348 ms, mapa-sombra `QueryProtect`, fences ARM64, ARMv8.2-A + `-fno-emulated-tls`, `pump_wake_on_demand` e instrumentación de tick/handles (`docs/team/cronologia-optimizacion-24dic.md`). Pendiente: sesión de 30 min sin crash y atacar los ~348 ms restantes del tick.
+
+### ⏳ M6 — QA + entrega (PENDIENTE)
+Solo existe build debug; falta APK release/firma y QA formal.
 
 ---
 
@@ -135,27 +142,27 @@ M4 es el próximo hito: boot test en hardware real. **Motorola Edge 50 Fusion co
 
 ## Próximos Pasos
 
-### Inmediatos (M3 → M4)
-1. [ ] Implementar hooks críticos de `game_hooks.cpp` (283 stubs) — desbloquear boot funcional
-2. [ ] Corregir manifest (GLES3 required en app Vulkan-only) y rutas absolutas de CMake
-3. [ ] Unificar estándar C++ (C++23) en CMake de la app
-4. [ ] Instalar `app-debug.apk` en Motorola Edge 50 Fusion y ejecutar boot test (M4)
+### Inmediatos (M5 — audio y rendimiento)
+1. [ ] Completar los `Hook_*` sin lógica de juego priorizando jugabilidad (save/load, input, rendering) según `docs/team/hooks-triage.md`; mantener el pump-wake y la instrumentación como base de medición.
+2. [ ] Atacar los ~348 ms restantes del tick (`823057E8` / `821C90C0`) con la instrumentación ya en árbol (`docs/team/cronologia-optimizacion-24dic.md`).
+3. [ ] Sesión de 30 min sin crash en device y verificación de audio AAudio durante gameplay completo.
 
-### A corto plazo (M4)
-5. [ ] Debug de errores de runtime en device (crash logger + logcat)
-6. [ ] Implementar updater (parseo JSON) y shader generator real
-7. [ ] Instalación de drivers Turnip vía vulkan_catalog
-8. [ ] Validar funciones fallidas críticas del codegen y aplicar hacks LARecomp
+### A corto plazo (M5)
+4. [ ] Debug de errores de runtime en device (crash logger + logcat)
+5. [ ] Implementar updater (parseo JSON) y shader generator real
+6. [ ] Instalación de drivers Turnip vía vulkan_catalog
+7. [ ] Validar funciones fallidas críticas del codegen y aplicar hacks LARecomp
 
-### Medio plazo (M4→M5)
-9. [ ] Tuning de rendimiento (fps target: 30+)
-10. [ ] Implementar controles táctiles completos
-11. [ ] AAudio integration testing
-12. [ ] Thermal throttling mitigation
+### Medio plazo (M5→M6)
+8. [ ] Tuning de rendimiento y mitigación de thermal throttling (objetivo ≥30 FPS estables)
+9. [ ] Controles táctiles completos y gamepad físico
+10. [ ] APK release, firma y QA formal
 
 ---
 
 ## Métricas de Avance
+
+Los porcentajes de esta sección son heredados de 2026-11-20 y no se han recalculado con un criterio nuevo.
 
 ```
 M0 ████████████████████████████████ 100% ✅
@@ -172,12 +179,13 @@ M6 ░░░░░░░░░░░░░░░░░░░░░░░░░�
 
 ## Contacto del Equipo
 
-- **Documentador (este rol):** Documentación, seguimiento, reporting
-- **Coder:** Desarrollo técnico, builds, debugging
-- **Control de Calidad:** Verificación de hitos
-- **Marketing/Gráficos:** Assets visuales
-- **Traductor:** Localización ES/EN
+- **Administrador (`default`/Jarvis):** coordinación, integración y decisiones.
+- **Coder:** implementación, builds y debugging.
+- **Investigador (`researcher`):** XEX/ReXGlue/hooks y hallazgos con evidencia.
+- **QA (`qa`):** criterios de aceptación, protocolo M4 y resultados.
+- **Diseñador (`designer`):** UI/UX y capa gráfica/audio.
+- **Documentador (`documenter`):** estado, decisiones y trazabilidad.
 
 ---
 
-*Última actualización: 20 de noviembre de 2026 (auditoría técnica)*
+*Última actualización: 24 de diciembre de 2026 (alineado con `HEAD 441b4b3`: README corregido en FPS reales, cronología de optimización, M4 alcanzado/M5 en curso; propuestas de `docs/team/estado.md` §7 aplicadas con autorización del administrador)*
