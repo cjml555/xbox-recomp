@@ -160,3 +160,47 @@ draw cambia la vista del render target y el backend cierra el pase; (b) el backe
 de pipeline en vez de mantenerlo abierto; (c) las barreras salen de los binds de descriptores. La
 prueba barata: contar el **motivo** de cada apertura (cambio de render target, de rango de EDRAM, de
 viewport, primera tras submit) y ver cuál domina.
+
+---
+
+## 7. Opciones de vídeo: resolución interna y distancia de dibujo
+
+**Implementado** (menú *Calidad Gráfica Personalizada*):
+
+- **Resolución interna** (`resolution_width/height`, deslizador «Resolución interna»): el port la
+  impone al arrancar el renderer con el hook `Patch_ScreenSize` en `sub_8217AC30`, justo antes de que
+  el juego escriba el tamaño en `0x827D4274`/`0x827D4278` (de donde lo leen el tiling, los viewports
+  y las superficies). El juego dibuja a ese tamaño y el presenter escala al panel. Verificado por el
+  tiling (`screen=960x544`, `screen=640x360`) y por captura: mismo encuadre 16:9 y las mismas bandas
+  laterales de 240 px que a 720p, sin recortes ni texto roto.
+- **Distancia de dibujo** (`draw_distance`, deslizador 0,5–2,0x): reescribe cada segundo la escala del
+  LOD de la ciudad (`0x827E0DE0` = 300 × escala; el juego trae 300,0, comprobado en el registro).
+  Efecto **sin medir**: el título no lo muestra; queda para una carrera.
+
+**[M] Resolución interna**, ventanas de 150 s desde el arranque del juego (el vuelo de cámara del
+título tarda ~1 min en dar la vuelta; las ventanas cortas dan números que no se sostienen, de ahí el
+aviso de método de la sección 1.5):
+
+| resolución interna | tick mediano | ticks/s | reloj del mundo | draws/frame | pases/frame |
+|---|---|---|---|---|---|
+| 1280x720 (nativa) | 412 ms | 2,5 | **29 %** | 2.728 | 1.580 |
+| 960x544 | 382 ms | 2,5 | 31 % | 3.033 | 1.673 |
+| 640x360 | **173 ms** | **5,5** | **63 %** | 3.985 | 1.537 |
+
+Lecturas:
+
+- El número de comandos por frame apenas cambia (1.537–1.673 pases) mientras el tiempo sí: **el coste
+  de cada pase escala con su área**, así que la resolución interna es una palanca directa. 640x360
+  **duplica** el ritmo del mundo (2,5 → 5,5 actualizaciones/s, 29 % → 63 %).
+- **960x544 no ayuda** (31 %, igual que la nativa) teniendo 1,8x menos píxeles. **[H] sin explicar**:
+  o el juego cambia de camino a ese tamaño (otro formato de superficie, otro número de pases de
+  post-proceso) o el tiling cae en un caso peor. Medir antes de recomendar ese punto.
+- La resolución por defecto sigue siendo la nativa: a 640x360 el escalado a un panel de 1080p canta,
+  así que la elección es del usuario (un deslizador).
+
+**Turnip**: el teléfono solo tiene el driver de Qualcomm (`/vendor/lib64/hw/vulkan.adreno.so`); no hay
+Turnip instalado. La app ya guarda `vulkan_driver` y `use_custom_vulkan_driver`, pero
+`vulkan_catalog.cpp` sigue siendo stub y el SDK no tiene forma de cargar un ICD en Android (solo el
+`VK_ICD_FILENAMES` de MoltenVK en macOS). Probarlo exige una capa de carga al estilo adrenotools
+(dlopen del driver + enganche del loader) y un Turnip construido para a7xx: trabajo aparte, con la
+duda razonable de que ayude, porque el número de pases y barreras lo pone el port, no el driver.

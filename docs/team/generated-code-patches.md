@@ -77,3 +77,28 @@ Resultado: 54 ficheros reescritos, 81 fences (58 `lwsync`, 14 `eieio`, 9 `sync`)
 **Ojo:** regenerar borra los parches manuales de §1 y §2; hay que volver a aplicarlos después
 (las líneas de `.117` y `.79` cambian de número).
 
+
+## 5. `larecomp_recomp.80.cpp` — `rex_sub_8217AC30` (resolución interna, 24-dic-2026)
+
+`sub_8217AC30` fija el tamaño de pantalla del dispositivo desde el modo de vídeo del dashboard y lo
+deja en `0x827D4274` (ancho, `stw r9,17012(r8)`) y `0x827D4278` (alto, `stw r11,17016(r7)`). El port
+mete su propia resolución justo antes de esos dos `stw`:
+
+```cpp
+extern void Patch_ScreenSize(PPCRegister& r9, PPCRegister& r11);   // antes de DEFINE_REX_FUNC
+...
+loc_8217AD6C... :
+	// li r10,0
+	ctx.r10.s64 = 0;
+	Patch_ScreenSize(ctx.r9, ctx.r11);   // [MCLA] resolución interna del juego
+	// stw r9,17012(r8)
+	REX_STORE_U32(ctx.r8.u32 + 17012, ctx.r9.u32);
+```
+
+`Patch_ScreenSize` (en `game_hooks.cpp`) toma `resolution_width/height` de la configuración, los
+redondea a múltiplo de 8 y los deja en `r9`/`r11`; de ahí salen el tiling, los viewports y las
+superficies del guest. **Regenerar el codegen borra este parche**, como los de §1 y §2.
+
+**Cuidado al regenerar:** además de §1, §2 y §5 hay que comprobar que siguen ahí las llamadas a
+`Patch_SingleTile` (`larecomp_recomp.11.cpp`, `loc_8217A700`) y a `Hook_PumpWake`/`Hook_PumpWakeRingWait`
+(`.111` y `.60`), que también viven en el código generado.
