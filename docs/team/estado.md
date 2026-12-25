@@ -5,6 +5,7 @@
 **Responsable de la ficha:** Documentador (`documenter`), con comprobaciones ejecutadas en el repo `/home/jhon/Proyectos/xbox-recomp`.
 **Alcance:** estado base de la oleada M3 → M4 antes de que los entregables empiecen. No es un informe de QA ni sustituye el protocolo M4.
 **Fuentes:** `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md` y comprobaciones directas de archivos, git y dispositivo (se detallan en §4 y §5).
+**Última actualización:** 24 de diciembre de 2026, cierre de jornada (se añade el avance de optimización en §1.1; la base verificada de las 11:40 se conserva).
 **Regla de esta ficha:** no se inventan métricas ni pruebas. Todo dato está marcado como **verificado**, **documentado (no re-ejecutado)** o **pendiente**.
 
 ---
@@ -20,6 +21,35 @@
 - **Gaps reales que siguen:** `updater.cpp` (parseo JSON sin implementar), `shader_generator.cpp` (TODO de binario de shader) y `vulkan_catalog.cpp` (TODOs de drivers). M3 no está cerrado por esto.
 - **Working tree:** 4 archivos modificados frente a `HEAD` — `game_hooks.cpp` (+96/−15; diagnóstico de audio y mejoras en `Patch_ArchiveList`), `build.gradle.kts` (+4/−1; `ndkVersion` y retirada de `-std=c++2b`), `jni/CMakeLists.txt` (+3/−1; `XEX_SOURCE` antes del chequeo de inputs) y `android-clang18-toolchain.cmake` (+75/−11; rutas parametrizadas) — además `TEAM.md` y `docs/team/` sin trackear. Los cambios de build (11:36) y `game_hooks.cpp` (11:33:50) son posteriores al build/APK (11:25:53), así que el código actual no está en el APK instalado.
 - **Entregables de la oleada:** 0 de 5 cerrados. `ui-config.md` existe como borrador del Diseñador (636 líneas, 11:38); el Coder tiene cambios locales sin commitear en build (11:36). Esta ficha y `docs/team/README.md` son la base; no se aplicaron cambios a `PROGRESS.md` ni `ISSUES.md`.
+
+---
+
+## 1.1 Progreso de la jornada — optimización del port Android (24-dic-2026, tarde)
+
+- **Reloj del juego:** 21 % → **35–36 %**. El `frame step` del tick baja de **590 ms a 348 ms**;
+  sigue a la mitad del tiempo real.
+- **Mapa-sombra de protecciones** (`rexglue-sdk/src/core/memory_posix.cpp`): se mantiene una
+  sombra de `allocs/dealloc/protect/MapFileView` y `QueryProtect` la consulta primero; desaparece
+  el hilo caliente en `sscanf`/`ParseProcMapsLine` que releía `/proc/self/maps` en cada fallo MMIO.
+- **Fences ARM64 en el codegen:** `sync`/`lwsync`/`eieio` dejan de ser no-op y emiten
+  `__atomic_thread_fence(SEQ_CST / ACQ_REL / RELEASE)`; codegen regenerado (54 ficheros) con
+  81 fences en 53 `.cpp` y parches de audio reaplicados en `.117` y `.79`.
+- **Flags ARMv8.2-A:** `REXGLUE_ANDROID_ARMV82=ON` → `-march=armv8.2-a` (419 instrucciones LSE
+  verificadas) + `-fno-emulated-tls`; SDK y APK reconstruidos sin regresiones de bucle.
+- **`pump_wake_on_demand` portado de LARecomp** (`10978d3`): el `Sleep(ms)` del hilo de pacing
+  pasa a `condition_variable::wait_for` señalado por `PumpWakeIfWaiting`; incluye watchdog de
+  audio (40 ms → pausa 60 s; segundo aviso → off) y guarda de <4 CPUs.
+- **Instrumentación de tick/handles/hilos:** `MCLA_TIMED_WRAPPER` para la cadena del tick,
+  `MCLA_WaitTrace`, logs de `ObjectTable::AddHandle`, `NtReleaseSemaphore`, `XThread::Execute` y
+  `ExCreateThread`. El handle de las esperas largas es `0xF8000498` (slot 294,
+  `XObject::Type::Semaphore`), liberado por el hilo `0x821BC910` (handle `0xF8000508`) y por el
+  hilo principal `0x003DD500` (28 veces en la medición).
+- **Presentación descartada como cuello:** `vkQueuePresentKHR` promedia 0,3 ms (máx. 1–5 ms).
+  El cuello está en la espera del tick (`823057E8` / `821C90C0`), con campana de 50–80 ms.
+- **Prueba de drawers (`22c92f6`):** desregistrar los drawers de UI deja `PaintFromUIThread` a
+  0,0 ms y la UI a 60 fps, pero el reloj del juego no cambia; como efecto colateral el HUD y el
+  pad virtual no se dibujan mientras el juego corre.
+- Detalle completo: `docs/team/cronologia-optimizacion-24dic.md`.
 
 ---
 
@@ -268,3 +298,4 @@ El 2026-12-24 se comprobó con `adb`: Motorola Edge 50 Fusion (Android 16) conec
 |-------|------|-------|-----|
 | 2026-12-24 | ~11:40 CST | Lectura de `README.md`, `PROGRESS.md`, `ISSUES.md`, `TEAM.md`; conteos de archivos; `git status/diff`; `adb devices`, `getprop`, `dumpsys package`, `pm path`, `sha256sum`, `logcat`, `screencap` | Base verificada de la oleada; sin aplicar cambios a `PROGRESS.md`/`ISSUES.md` |
 | 2026-12-24 | ~11:45 CST | Creación de `docs/team/README.md` y de esta ficha | Inicio del índice y estado base |
+| 2026-12-24 | cierre de jornada | Actualización con el avance de optimización: reloj 21 % → 35–36 %, frame step 590 → 348 ms, mapa-sombra, fences ARM64, ARMv8.2-A, `pump_wake_on_demand` e instrumentación (§1.1); detalle en `cronologia-optimizacion-24dic.md` | Documentador |

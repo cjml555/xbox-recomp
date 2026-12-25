@@ -140,6 +140,37 @@ MCLA_TIMED_WRAPPER(rex_sub_82313F38)
 MCLA_TIMED_WRAPPER(rex_sub_823078D8)
 MCLA_TIMED_WRAPPER(rex_sub_82135DB8)
 
+extern "C" void __imp__rex_sub_821C9108(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_821C9108(PPCContext& ctx, uint8_t* base) {
+    static uint32_t n = 0, logged = 0;
+    const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    __imp__rex_sub_821C9108(ctx, base);
+    if (obj == 0xF8000498u) {
+        ++n;
+        if (logged < 25) { ++logged; SDL_Log("[MCLA_Signal] 9108 obj=0x%08X lr=0x%08X ret=%d", obj, lr, (int)ctx.r3.s32); }
+    }
+}
+
+
+extern "C" void __imp__rex_sub_82460F08(PPCContext& ctx, uint8_t* base);
+extern "C" void rex_sub_82460F08(PPCContext& ctx, uint8_t* base) {
+    static uint32_t n = 0;
+    if (++n <= 60) {
+        const uint32_t a = static_cast<uint32_t>(ctx.r3.u32);
+        const uint32_t b = static_cast<uint32_t>(ctx.r4.u32);
+        uint32_t w1 = 0, w2 = 0, w3 = 0, w4 = 0;
+        if (mcla::IsGuestPtr(b)) {
+            w1 = mcla::ReadGuestBE32(b + 0); w2 = mcla::ReadGuestBE32(b + 4);
+            w3 = mcla::ReadGuestBE32(b + 8); w4 = mcla::ReadGuestBE32(b + 12);
+        }
+        SDL_Log("[MCLA_ThreadStart] 460F08 #%u r3=0x%08X r4=0x%08X [r4]=%08X %08X %08X %08X",
+                n, a, b, w1, w2, w3, w4);
+    }
+    __imp__rex_sub_82460F08(ctx, base);
+}
+
+
 extern "C" void __imp__rex_sub_821C90C0(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_821C90C0(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0, cnt = 0, logged = 0;
