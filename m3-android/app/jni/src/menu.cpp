@@ -1086,8 +1086,14 @@ void MenuSystem::RenderRendererSelectorMenu() {
 void MenuSystem::RenderGraphicsQualityMenu() {
     if (ImGui::Begin("Calidad Gráfica Personalizada")) {
         RenderWindowButtons();
-        ImGui::SliderInt("Resolución", &GetConfig().resolution_width, 720, 3840);
+        ImGui::SliderInt("Resolución interna", &GetConfig().resolution_width, 480, 1920);
         GetConfig().resolution_height = static_cast<int>(GetConfig().resolution_width * 0.5625f);
+        ImGui::TextDisabled("El juego renderiza a %dx%d y se escala a la pantalla",
+                            GetConfig().resolution_width, GetConfig().resolution_height);
+        ImGui::SliderFloat("Distancia de dibujo", &GetConfig().draw_distance, 0.5f, 2.0f, "%.2fx");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("1.00x es la distancia del juego; menos recorta tráfico y ciudad lejana");
+        }
 
         ImGui::SliderInt("MSAA Samples", &GetConfig().msaa_samples, 0, 16);
         ImGui::Checkbox("Motion Blur", &GetConfig().motion_blur);

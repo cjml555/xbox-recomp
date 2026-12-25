@@ -2388,6 +2388,54 @@ static void EnforceFrameLimit() {
     if (next_us < after) next_us = after + static_cast<uint64_t>(period_us);
 }
 
+// ── Resolución interna del guest ───────────────────────────────────────────
+// sub_8217AC30 fija el tamaño de pantalla del dispositivo desde el modo de
+// vídeo del dashboard (1280x720) y lo deja en 0x827D4274/0x827D4278, de donde lo
+// leen el tiling, los viewports y las superficies. Aquí se sustituye por la
+// resolución interna de la configuración: el juego dibuja a ese tamaño y el
+// presenter escala al panel. Es la palanca directa contra el coste por pase de
+// render medido (1.243 pases por frame cargando y guardando 720p cada uno).
+void Patch_ScreenSize(rex::ppc::Register& w, rex::ppc::Register& h) {
+    const mcla::Config& cfg = mcla::GetConfig();
+    uint32_t rw = static_cast<uint32_t>(std::clamp(cfg.resolution_width, 320, 3840));
+    uint32_t rh = static_cast<uint32_t>(std::clamp(cfg.resolution_height, 180, 2160));
+    rw = (rw + 7u) & ~7u;  // múltiplo de 8: el tiling y las superficies lo agradecen
+    rh = (rh + 7u) & ~7u;
+    static uint32_t logged_w = 0, logged_h = 0;
+    if (rw != logged_w || rh != logged_h) {
+        logged_w = rw;
+        logged_h = rh;
+        SDL_Log("[MCLA_Screen] resolución interna %ux%u (el juego pedía %ux%u)", rw, rh, w.u32,
+                h.u32);
+    }
+    w.u64 = rw;
+    h.u64 = rh;
+}
+
+// ── Distancia de dibujo ───────────────────────────────────────────────────
+// El juego lee la escala del LOD de la ciudad de 0x827E0DE0 (300 unidades del
+// juego con la escala nativa) y de ahí cuelgan el tráfico y la ciudad lejana.
+// Se reescribe cuando cambia y cada segundo, por si el juego la repone.
+static void ApplyDrawDistance() {
+    const float scale = mcla::GetConfig().draw_distance;
+    static float written = -1.0f;
+    static uint32_t frames = 0;
+    if (scale == written && (++frames % 60) != 0) {
+        return;
+    }
+    constexpr uint32_t kCityLod = 0x827E0DE0;
+    if (!mcla::IsGuestPtr(kCityLod)) {
+        return;
+    }
+    if (written < 0.0f) {
+        SDL_Log("[MCLA_Lod] LOD de ciudad del juego = %.1f (escala %.2f)",
+                static_cast<double>(mcla::ReadGuestBEFloat(kCityLod)), static_cast<double>(scale));
+    }
+    written = scale;
+    frames = 0;
+    mcla::WriteGuestBEFloat(kCityLod, 300.0f * scale);
+}
+
 void MCLAFrameDelta(rex::ppc::Register& r8) {
     // The hitch clamp runs unconditionally: it is the last line of defence against an
     // unbounded delta reaching the physics and audio clocks after a streaming stall.
@@ -2400,6 +2448,7 @@ void MCLAFrameDelta(rex::ppc::Register& r8) {
     // 60 FPS pacing on the game thread (with real_frame_delta the simulation is fed
     // the real measured time; the limiter keeps the update/present cadence at 60).
     EnforceFrameLimit();
+    ApplyDrawDistance();
 }
 
 void MCLAFrameStart() {

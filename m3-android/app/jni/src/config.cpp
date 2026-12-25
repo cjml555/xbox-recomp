@@ -33,6 +33,7 @@ bool Config::Save(const std::string& path) {
         j["motion_blur"] = motion_blur;
         j["imposter_shadows"] = imposter_shadows;
         j["rubber_banding"] = rubber_banding;
+        j["draw_distance"] = draw_distance;
         j["fov_scale"] = fov_scale;
         j["gamma"] = gamma;
         
@@ -121,6 +122,7 @@ bool Config::Load(const std::string& path) {
         motion_blur = j.value("motion_blur", motion_blur);
         imposter_shadows = j.value("imposter_shadows", imposter_shadows);
         rubber_banding = j.value("rubber_banding", rubber_banding);
+        draw_distance = std::clamp(j.value("draw_distance", draw_distance), 0.25f, 3.0f);
         fov_scale = j.value("fov_scale", fov_scale);
         gamma = j.value("gamma", gamma);
         

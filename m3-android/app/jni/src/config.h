@@ -67,6 +67,10 @@ struct Config {
     // Graphics settings
     RendererType renderer = RendererType::NativeVulkan;
     GraphicsQuality quality = GraphicsQuality::High;
+    // Resolución INTERNA del juego (la del guest), no la de la pantalla: el
+    // port la impone en el arranque del renderer (Patch_ScreenSize) y el
+    // presenter escala al panel. Bajarla reduce lo que cuesta cada pase de
+    // render, que es el cuello medido (docs/team/diagnostico-gpu-24dic.md).
     int resolution_width = 1280;
     int resolution_height = 720;
     bool vsync = true;
@@ -83,6 +87,10 @@ struct Config {
     bool motion_blur = true;
     bool imposter_shadows = true;
     bool rubber_banding = true;
+    // Distancia de dibujo del juego: escala del LOD de la ciudad y del tráfico
+    // (1.0 = lo que trae el juego). Se escribe en el guest desde
+    // Patch_ScaleTrafficLOD y ApplyDrawDistance (game_hooks.cpp).
+    float draw_distance = 1.0f;
     float fov_scale = 1.0f;
     float gamma = 1.0f;
 
