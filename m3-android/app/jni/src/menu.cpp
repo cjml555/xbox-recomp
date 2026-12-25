@@ -1441,7 +1441,7 @@ void MenuSystem::RenderVirtualGamepad() {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const VirtualPadLayout L = gp.GetLayout();
-    const auto& state = gp.GetState();
+    const auto state = gp.GetState();
     ImFont* font = io.Fonts->Fonts.Size > 0 ? io.Fonts->Fonts[0] : nullptr;
     const float k = L.face_r / 62.0f;
 
