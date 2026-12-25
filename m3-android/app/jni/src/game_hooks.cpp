@@ -8,6 +8,7 @@
 #include "guest_memory.h"
 #include <SDL3/SDL.h>
 #include <rex/runtime.h>
+#include <rex/cvar.h>
 #include <rex/memory.h>
 #include <rex/system/xtypes.h>
 #include <rex/chrono/clock.h>
@@ -27,6 +28,13 @@
 #include <unordered_set>
 #include <vector>
 #include <string>
+
+// Interruptor de rendimiento: apaga las fases de sombra del juego (cascadas del
+// sol y la sombra de noche/mezcla) limpiando su máscara de fases del renderer.
+// Se enciende desde `cvar_overrides` en config.json o, cuando esté cableado,
+// desde el menú de Gráficos.
+REXCVAR_DEFINE_BOOL(mcla_no_shadows, false, "MCLA",
+                    "Apagar las fases de sombra del juego (menos draws por frame)");
 
 // Logs each stub hook name at most once. Stub hooks are called from the guest
 // hot path (sometimes every frame); a plain SDL_Log here floods logcat and
@@ -2704,8 +2712,51 @@ void Patch_DeltaTime(rex::ppc::Register& r24) {
     LogStubOnce("Patch_DeltaTime");
 }
 
+// ── Máscara de fases del render: apagar las sombras ─────────────────────────
+// Reproduce lo que hace el interruptor "noshadows" del propio juego sobre la
+// máscara de fases del renderer (dword_8287E064 + 448). El juego vuelve a leer
+// esa máscara cada frame, así que reafirmarla desde aquí es idempotente y se
+// cura sola si algo la reactiva.
+//
+// 0x61E0 es lo que limpia el noshadows del juego (cascadas del sol: 0x20 0x40
+// 0x80 0x100 0x2000 0x4000). Pero con el reloj a medianoche ninguna de esas
+// aparece, y la sombra que de verdad se dibuja sale de la fase 0x400
+// (sub_823112C0 la manda a shadowNight/shadowFastBlend), que el noshadows no
+// toca. Por eso se limpia 0x65E0 = ambas, día y noche.
+static void MclaApplyShadowPhaseMask() {
+    static bool applied = false;
+    static uint32_t stock_bits = 0;
+    constexpr uint32_t kRendererPtr = 0x8287E064u;
+    constexpr uint32_t kPhaseEnableMask = 448u;
+    constexpr uint32_t kShadowPhaseBits = 0x65E0u;
+    const bool want = REXCVAR_GET(mcla_no_shadows);
+    if (!want && !applied) return;
+    const uint32_t renderer = mcla::ReadGuestBE32(kRendererPtr);
+    if (!renderer) return;
+    const uint32_t current = mcla::ReadGuestBE32(renderer + kPhaseEnableMask);
+    if (!want) {
+        const uint32_t restored = (current & ~kShadowPhaseBits) | stock_bits;
+        if (restored != current) {
+            mcla::WriteGuestBE32(renderer + kPhaseEnableMask, restored);
+        }
+        applied = false;
+        return;
+    }
+    if (!applied) {
+        stock_bits = current & kShadowPhaseBits;
+        applied = true;
+        SDL_Log("[MCLA_Phase] sombras apagadas: renderer+448 0x%08X -> 0x%08X",
+                current, current & ~kShadowPhaseBits);
+    }
+    const uint32_t next = current & ~kShadowPhaseBits;
+    if (next != current) {
+        mcla::WriteGuestBE32(renderer + kPhaseEnableMask, next);
+    }
+}
+
+// Tick por frame del juego (es donde LARecomp cuelga sus funciones de frame).
 void Patch_DeltaTimePre() {
-    LogStubOnce("Patch_DeltaTimePre");
+    MclaApplyShadowPhaseMask();
 }
 
 void Patch_DevOptionRegistered(rex::ppc::Register& r3) {

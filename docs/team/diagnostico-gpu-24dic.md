@@ -326,3 +326,55 @@ tiene y que aquí siguen siendo stubs:
 Cada uno quita draws de la lista; el objetivo medible es bajar de 4.000 a ~2.500 y ver si el tick
 acompaña. La instrumentación (`GPU pases:`, `GPU barreras:`, `GPU cierres por origen:`, `copias/s`)
 queda puesta para vigilar que el cambio sea de draws y no de otra cosa.
+
+## 10. El protocolo estaba mal: se entra con START, no con A (25 dic)
+
+Durante horas medí el **título**, no el juego. El botón que arranca la partida en MCLA es **START**;
+pulsar A cae en el bucle de reclamo y no hace nada. La secuencia buena es:
+
+```
+JUGAR (1900,444) -> 110 s de título -> START (1312,204) mantenido 2 s -> 75 s de carga -> medir
+```
+
+Con eso, la carga del mundo (la pantalla de LOADING sobre el mapa de la ciudad) dura ~55-75 s a 5 fps.
+Comprobación automática de que se está en juego y no en el título: la banda central de la captura
+tiene ~12,5 % de píxeles brillantes cuando está el logo del título, y 0 % en juego.
+
+**Corrección de las medidas anteriores:** las tablas 7, 8 y 9 de este documento (pases, barreras,
+cierres por origen, camino sin copia) se tomaron sobre el título. Como A/B *entre sí* siguen siendo
+válidas — mismo escenario en ambas ramas — pero no son cifras de jugabilidad. Las de aquí sí.
+
+## 11. Sombra apagada: el primer parche de contenido, y funciona (25 dic)
+
+Portado del árbol de LARecomp (`render_phases.cpp`, `ApplyRenderPhaseMask`): se limpian las fases de
+sombra en la máscara del renderer (`dword_8287E064 + 448`) desde el tick por frame del juego
+(`Patch_DeltaTimePre`), reafirmándose cada frame porque el juego la relee en `sub_822E6408`.
+La máscara es `0x65E0` = `0x61E0` (lo que limpia el propio `noshadows` del juego: cascadas del sol,
+`0x20 0x40 0x80 0x100 0x2000 0x4000`) más `0x400`, que es la sombra de noche/mezcla y **la que de
+verdad se dibuja** — el `noshadows` del juego no la toca.
+
+Interruptor: cvar `mcla_no_shadows` (apagado por defecto), encendible desde `cvar_overrides`.
+
+**Medido en free roam real, 640x360, sin MSAA, mismo protocolo:**
+
+| | tick | act./s | reloj del mundo | pases/frame | draws/frame |
+|---|---|---|---|---|---|
+| base | 244 ms | 3,5 | 414 ms/s (41 %) | 1.584 | 3.445 |
+| **sin sombras** | **119 ms** | **6,0** | **705 ms/s (71 %)** | 991 | **1.834** |
+
+**tick −51 %, reloj del mundo +70 %, draws −47 %.** La simulación pasa del 41 % al 71 % del tiempo
+real, o sea casi el doble de velocidad. La captura se ve correcta (coche 2F NZ087 en un cruce, sin
+corrupción); lo que se pierde, obviamente, es la sombra proyectada.
+
+Pendiente de este parche: cablearlo al menú de Gráficos como interruptor (hoy es una cvar), y probar
+la variante suave `0x61E0` (solo cascadas del sol, conservando la sombra de noche) para ver cuánto
+cuesta en draws cada mitad.
+
+## 12. El pad virtual vuelve a dibujarse (25 dic)
+
+El experimento `22c92f6` desregistraba los drawers de UI mientras el juego corría, y con ellos
+desaparecían el pad y el HUD: el jugador no veía dónde pulsar. El experimento ya había dado su
+veredicto (el *paint* de la UI no era la causa del slow motion), así que se revierte la parte de los
+drawers y se deja el pad siempre visible. La captura de juego lo confirma, y de paso valida la
+geometría calculada: el botón A aparece en `(2162, 688)`, exactamente donde decía
+`gamepad_manager.cpp` (2160, 692).
