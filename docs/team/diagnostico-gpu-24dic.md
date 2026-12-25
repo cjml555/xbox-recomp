@@ -43,10 +43,12 @@ Regla: **[M]** medido hoy con el instrumento indicado; **[H]** hipótesis no ver
    | MSAA 1x, segunda ventana | 1280x1024 → **1** | 191 ms | 60 % |
    | MSAA 1x + sin motion blur + sin sombras de impostor | 1280x1024 → **1** | 115 ms | 81 % |
 
-   El reloj del mundo se mueve con el tramo del vuelo de cámara del título que toque (la autopista
-   pesa más que la calle con coches), así que el número estable es el **tick mediano**: 536 ms con
-   4 muestras contra 113–191 ms con 1. El motion blur y las sombras de impostor no mueven la aguja
-   en esta pantalla; el MSAA, sí.
+   **Aviso de método:** el vuelo de cámara del título no pesa lo mismo en todos sus tramos (entre
+   pasadas ligeras y la autopista hay 3,5x de tick), así que comparar dos corridas cualesquiera no
+   vale. La comparación limpia es la de la sección 6, con los contadores de comandos puestos y la
+   misma ventana desde el arranque: **541 ms con 4 muestras, 406 ms con 1**. Lo que no depende del
+   tramo es el trabajo que se envía: **6.530 draws por frame con 4 muestras contra 2.743 con 1**
+   (2,4x menos escena). El motion blur y las sombras de impostor no mueven la aguja; el MSAA, sí.
 6. **[M] Mapa productor/consumidor del semáforo** (agregado por hilo y handle cada 2 s): el hilo de
    render señaliza el semáforo de *render done* (`0xF80004C8` en las corridas de hoy) **2–2,5
    veces/s**, exactamente el ritmo del tick; el hilo principal lo espera una vez por frame. El ritmo
@@ -87,13 +89,9 @@ Criterio: con el tiling en **1 pasada** el tick debe quedar por debajo del recor
 
 ## 4. Qué queda
 
-- **[M] Con MSAA apagado la GPU sigue al 100 %**: 113 ms de GPU por frame a 720p y 1 muestra (unos
-  3,4 fps de escena) siguen siendo mucho para lo que se ve. Saturación no es lo mismo que coste
-  justificado; falta saber **en qué se va**.
-- Siguiente instrumentación, en el backend Vulkan (`rexglue-sdk/src/graphics/vulkan/command_processor.cpp`):
-  contadores por frame de draws, pases de render, resolves/copias y bytes movidos, con una línea por
-  segundo. Los contadores de `rex::perf` ya existen pero **solo el backend D3D12 llama a
-  `PROFILE_DRAW_CALL`**; el de Vulkan no cuenta nada.
+- **[M] Con MSAA apagado la GPU sigue al 100 %**: el trabajo por frame ya no es el de una escena
+  normal. Ver la sección 6: el backend abre **1.243 pases de render por frame** (uno cada 3,4
+  draws) con 3.236 barreras. Eso es el siguiente cuello, y es del port, no del juego.
 - Palancas siguientes, por orden de coste/beneficio: resolución interna del juego (hoy 1280x720 la
   fija el propio guest), post-proceso (DoF, bloom), y el resto de `Patch_*` de `graphics.cpp` de
   LARecomp que siguen siendo stub (DoF, LOD de tráfico/ciudad, `Patch_SingleTile` — que aquí ya no
@@ -117,3 +115,48 @@ Criterio: con el tiling en **1 pasada** el tick debe quedar por debajo del recor
 - `rex_sub_821C9108` (*Signal* del guest): señales por (hilo, handle) cada 2 s (`MCLA_Signals2s`).
 - `Patch_SingleTile`: tiling observado (`MCLA_Tiling`) sin forzarlo.
 - `Patch_EdramLimit`: avisa si el guest pide más de 2048 baldosas (`MCLA_Edram`).
+
+`rexglue-sdk`:
+
+- `src/graphics/vulkan/command_processor.cpp`: línea `GPU rate` por segundo (draws del guest, copias,
+  CPU de traducción y contadores de submission/fences de espera).
+- `src/graphics/vulkan/deferred_command_buffer.cpp`: `g_dcb_counters` — pases de render, binds de
+  pipeline, draws del host, barreras y binds de descriptores — que imprime `command_processor.cpp`
+  como `GPU cmds`.
+
+---
+
+## 6. Los comandos por frame: el backend trocea la escena
+
+Contadores nuevos en el backend Vulkan, una línea por segundo (`GPU rate` en
+`command_processor.cpp`, `GPU cmds` con lo que ejecuta el buffer diferido): draws del guest, copias y,
+del buffer diferido, pases de render, binds de pipeline, draws del host, barreras y binds de
+descriptores.
+
+**[M]** MSAA apagado, ventana de 85 s desde el arranque, tick mediano **180 ms** (5 ticks/s):
+
+| comando | por segundo | por frame |
+|---|---|---|
+| pases de render | 6.216 | **1.243** |
+| binds de pipeline | 5.726 | 1.145 |
+| draws del host | 21.338 | 4.268 |
+| barreras | 16.182 | **3.236** |
+| binds de descriptores | 36.668 | 7.334 |
+| copias (resolves de EDRAM) | ~100 | ~20 |
+
+Lectura: **un pase de render cada 3,4 draws**, 2,6 barreras por pase y 5,9 binds de descriptores por
+pase. En un GPU de baldosas como el Adreno 710, cada `vkCmdBeginRenderPass`/`vkCmdEndRendering`
+obliga a cargar y guardar el área de render (720p color+depth ≈ 7 MB): 1.243 pases por frame son del
+orden de **4–9 GB de ida y vuelta por frame**, que a la velocidad de memoria del teléfono son justo
+los 180–400 ms que se miden. La GPU no está llena de sombreado: está llena de aperturas y cierres de
+pase.
+
+**[M] El lado CPU tampoco es gratis**: `draw cpu` = 575 ms/s con MSAA apagado (27 % de un núcleo solo
+traduciendo draws, ~39 µs por draw) y ~400 ms/s con MSAA encendido. Hoy no es el muro —el hilo que
+traduce no es el que espera— pero sí el siguiente cuando se arregle el troceo.
+
+**[H] Por qué se abre un pase cada 3,4 draws**, tres candidatos a medir: (a) el tiling/EDRAM: cada
+draw cambia la vista del render target y el backend cierra el pase; (b) el backend cierra al cambiar
+de pipeline en vez de mantenerlo abierto; (c) las barreras salen de los binds de descriptores. La
+prueba barata: contar el **motivo** de cada apertura (cambio de render target, de rango de EDRAM, de
+viewport, primera tras submit) y ver cuál domina.
