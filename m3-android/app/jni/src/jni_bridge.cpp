@@ -188,17 +188,20 @@ static void DrainInputQueue() {
     for (const auto& e : batch) {
         if (e.kind == RawInputEvent::TOUCH) {
             ImVec2 mapped = mcla::GetMenus().MapTouchEventCoords(e.x, e.y);
-            // While the virtual pad is inactive (menus, or a physical gamepad
-            // connected), a touch on one of its zones must still act as a
-            // gamepad button but must not be delivered to ImGui as a mouse
-            // click. Otherwise tapping A on the pad would click whatever
-            // happens to be under it in the menu. HitTestVirtual intentionally
-            // ignores the physical connection: the pad is hidden, but its
-            // old bounds still need to swallow the touch.
+            // While the virtual pad is inactive (a physical gamepad connected),
+            // a touch on one of its zones must still act as a gamepad button but
+            // must not be delivered to ImGui as a mouse click. Otherwise tapping
+            // A on the pad would click whatever happens to be under it.
+            //
+            // Pero solo DURANTE el juego: en los menús el pad no pinta nada y
+            // sus zonas invisibles (la X cae en 2030,562 con ~62 px de radio)
+            // se tragaban los toques de los botones que caen encima —CONFIGURA-
+            // CIÓN, por ejemplo—, que desde fuera parece que no responden.
             const auto& gp = mcla::GetGamepadManager();
+            const bool game_running = mcla::GetMenus().IsGameRunning();
             const bool pad_active = gp.IsVirtualGamepadVisible() && !gp.IsPhysicalConnected();
-            const bool pad_only = !pad_active
-                && gp.HitTestVirtual(e.x, e.y) != mcla::VirtualZone::None;
+            const bool pad_only = game_running && !pad_active &&
+                gp.HitTestVirtual(e.x, e.y) != mcla::VirtualZone::None;
             SDL_Event motion;
             std::memset(&motion, 0, sizeof(motion));
             motion.type = SDL_EVENT_MOUSE_MOTION;
