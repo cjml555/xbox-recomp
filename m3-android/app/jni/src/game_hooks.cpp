@@ -140,6 +140,26 @@ MCLA_TIMED_WRAPPER(rex_sub_82313F38)
 MCLA_TIMED_WRAPPER(rex_sub_823078D8)
 MCLA_TIMED_WRAPPER(rex_sub_82135DB8)
 
+extern "C" void __imp__rex_sub_821CC800(PPCContext& ctx, uint8_t* base);
+static thread_local double tl_90c0_ms = 0;
+extern "C" void rex_sub_821CC800(PPCContext& ctx, uint8_t* base) {
+    static uint32_t cnt = 0, wc = 0;
+    static double sum = 0, mx = 0, wsum = 0;
+    static auto last = std::chrono::steady_clock::now();
+    tl_90c0_ms = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    __imp__rex_sub_821CC800(ctx, base);
+    const double wait_ms = tl_90c0_ms; wsum += wait_ms; ++wc;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    sum += ms; if (ms > mx) mx = ms; ++cnt;
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
+        SDL_Log("[MCLA_TickProf] CC800 calls=%u avg=%.1f max=%.1f wait90c0=%.1f", cnt, sum / cnt, mx, wsum / (wc ? wc : 1));
+        sum = 0; mx = 0; cnt = 0; last = now;
+    }
+}
+
+
 extern "C" void __imp__rex_sub_821C9108(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_821C9108(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0, logged = 0;
@@ -181,7 +201,7 @@ extern "C" void rex_sub_821C90C0(PPCContext& ctx, uint8_t* base) {
     const auto t0 = std::chrono::steady_clock::now();
     __imp__rex_sub_821C90C0(ctx, base);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    sum += ms; if (ms > mx) mx = ms; ++cnt;
+    sum += ms; if (ms > mx) mx = ms; ++cnt; tl_90c0_ms += ms;
     if (ms > 50.0 && logged < 40) { ++logged; SDL_Log("[MCLA_LongWait] 90C0 #%u handle=0x%08X ms=%.1f", n, handle, ms); }
     const auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
