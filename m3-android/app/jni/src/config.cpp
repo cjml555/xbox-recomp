@@ -26,6 +26,7 @@ bool Config::Save(const std::string& path) {
         j["quality"] = static_cast<int>(quality);
         j["resolution_width"] = resolution_width;
         j["resolution_height"] = resolution_height;
+        j["screen_aspect"] = screen_aspect;
         j["vsync"] = vsync;
         j["target_fps"] = target_fps;
         j["msaa_enabled"] = msaa_enabled;
@@ -117,6 +118,7 @@ bool Config::Load(const std::string& path) {
         quality = static_cast<GraphicsQuality>(j.value("quality", static_cast<int>(quality)));
         resolution_width = j.value("resolution_width", resolution_width);
         resolution_height = j.value("resolution_height", resolution_height);
+        screen_aspect = std::clamp(j.value("screen_aspect", screen_aspect), 0.0f, 4.0f);
         vsync = j.value("vsync", vsync);
         target_fps = std::clamp(j.value("target_fps", target_fps), 0, 240);
         msaa_enabled = j.value("msaa_enabled", msaa_enabled);

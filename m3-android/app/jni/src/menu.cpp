@@ -1094,6 +1094,12 @@ void MenuSystem::RenderGraphicsQualityMenu() {
         GetConfig().resolution_height = static_cast<int>(GetConfig().resolution_width * 0.5625f);
         ImGui::TextDisabled("El juego renderiza a %dx%d y se escala a la pantalla",
                             GetConfig().resolution_width, GetConfig().resolution_height);
+        // El encuadre ancho (screen_aspect) NO se ofrece todavía: el guest
+        // admite un objetivo de 20:9 dentro de su tope (1280x576), pero su
+        // frontbuffer sigue naciendo a 1280x720 y el presenter lo presenta a
+        // 16:9, así que el panel no se llena y la escena sale estirada dentro
+        // del marco. Hace falta que el frontbuffer siga al tamaño nuevo y, para
+        // el HUD, los sitios de UI. Ver docs/team/opciones-graficas.md.
         ImGui::SliderFloat("Distancia de dibujo", &GetConfig().draw_distance, 0.5f, 2.0f, "%.2fx");
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("1.00x es la distancia del juego; menos recorta tráfico y ciudad lejana");

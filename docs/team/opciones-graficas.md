@@ -57,3 +57,37 @@ Para A/B fiables hace falta **escena fija**: una carrera pausada, o entrar al ga
 o repetir N corridas alternas y comparar medianas por tramo. La métrica estable que sí sirve de
 referencia es el coste por comando: 100–160 µs por pase de render, con el número de pases/frame que
 pone la escena (1.540–1.670 en el título, 2.100+ en otros tramos).
+
+---
+
+## 5. Encuadre ancho (20:9): investigado, y por qué NO se ofrece todavía
+
+Se probó a fondo para aprovechar el panel (hoy el juego llena 1920 de los 2400 px de ancho; 240 px de
+banda a cada lado). Resultado de la investigación, con dos hallazgos que cierran el camino corto:
+
+1. **[M] El juego no admite un objetivo más ancho que 1280.** `sub_8217AC30` se topa él mismo
+   (`cmplwi r11,1280` / `cmplwi r10,720`): forzando 1600x720 el guest se cae con un acceso a
+   `0x14` (lectura de un objeto nulo) dentro de `sub_82305230+0x6BC`, llamada desde
+   `sub_822C79A0` → `sub_822C54D8` → `sub_82C7568` → … La cadena es de la cámara/escena. Con
+   1280x576 (20:9 **dentro** del tope) no se cae: el tiling lo confirma (`screen=1280x576`, 1 pasada)
+   y los cinco sitios del 16:9 reciben el aspecto pedido (`[MCLA_Aspect] encuadre 2.2222:1`).
+   El port ahora **recorta el tamaño al tope del juego** (1280x720) en `Patch_ScreenSize`: antes,
+   subir el deslizador de resolución por encima de 1280 podía reventar la partida.
+2. **[M] El frontbuffer del guest sigue naciendo a 16:9.** Con el log nuevo del swap en el SDK:
+   `swap del guest: packet 1280x720`, `frontbuffer real 1280x720`. Es decir: la escena se dibuja a
+   1280x576 con el encuadre ancho, pero el guest la presenta en una superficie de 1280x720 y el
+   presenter la escala a 16:9 dentro del panel. Resultado: **ni se llena el panel (siguen las bandas
+   de 240 px) ni la imagen es correcta** (el 20:9 acaba metido en un marco 16:9). El combo del menú
+   queda retirado; el andamiaje (campo `screen_aspect`, los cinco hooks) se queda en el código,
+   documentado y sin efecto por defecto.
+
+Lo que hace falta para ofrecerlo de verdad, por orden:
+
+- Que el **frontbuffer siga al tamaño de pantalla**: cazar dónde crea el guest su superficie de
+  presentación (parámetros de present del dispositivo, no las globales que ya parchea
+  `Patch_ScreenSize`) y darle 1280x576.
+- El **HUD**: la etapa del HUD es la pantalla, así que con 20:9 se estira; LARecomp lo compensa con
+  los sitios ya emitidos en nuestro código generado (`Patch_UiPiece_Begin/End`, `Patch_UiMarkerX/Y`,
+  `Patch_UiWorldIcons_Begin/End`) y el mapa (`Patch_MapVisibleAspect/HalfFov`).
+- Sólo entonces el panel se llena sin recortar nada: 1280x576 es 20:9 exacto y además tiene 20 %
+  menos píxeles que 720p, o sea que también ayuda al coste por pase.
