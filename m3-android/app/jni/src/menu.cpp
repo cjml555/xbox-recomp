@@ -954,6 +954,11 @@ void MenuSystem::RenderLoadGameMenu() {
 // Se dibuja a mano con la lista de dibujo en vez de con widgets: es la única
 // forma de clonar el aspecto, y de paso el toque se resuelve con rectángulos
 // grandes, que en un móvil es lo que se agradece.
+//
+// Todo lo que se mueve va con io.DeltaTime y un tiempo en milisegundos, así que
+// el ritmo no depende de los FPS: el cursor se desliza hasta la fila nueva, el
+// valor entra deslizándose, las flechas dan un pulso, la casilla destella, la
+// fila pulsada se hunde y el panel aparece con un fundido corto al entrar.
 // ============================================
 namespace {
 
@@ -966,6 +971,51 @@ struct GameRow {
     bool on = false;
     std::function<void(int)> change;
 };
+
+// ── Duraciones de las animaciones (ms) ──────────────────────────────────────
+constexpr float kEnterMs  = 200.0f;  // aparición del panel al entrar
+constexpr float kCursorMs = 130.0f;  // deslizamiento de la barra turquesa
+constexpr float kValueMs  = 140.0f;  // entrada del valor nuevo
+constexpr float kArrowMs  = 120.0f;  // pulso de las flechas
+constexpr float kCheckMs  = 170.0f;  // destello de la casilla
+constexpr float kPressMs  = 90.0f;   // hundido de la fila bajo el dedo
+constexpr float kScrollMs = 120.0f;  // desplazamiento suave de la lista
+
+// Suavizado exponencial: en `ms` se recorre ~63 % del camino. Es una
+// interpolación que no acumula error si un frame se retrasa, y con dt grande
+// (pantalla que no repinta) simplemente llega antes, nunca se queda a medias.
+inline float SmoothTo(float current, float target, float dt, float ms) {
+    const float k = 1.0f - std::exp(-dt / (ms * 0.001f));
+    return current + (target - current) * k;
+}
+
+inline float EaseOut(float t) {
+    const float u = 1.0f - ImClamp(t, 0.0f, 1.0f);
+    return 1.0f - u * u;
+}
+
+// Multiplica el alfa de un color (fundidos).
+inline ImU32 Fade(ImU32 color, float alpha) {
+    const float a = float((color >> IM_COL32_A_SHIFT) & 0xFF) * ImClamp(alpha, 0.0f, 1.0f);
+    return (color & ~IM_COL32_A_MASK) | (ImU32(ImClamp(a, 0.0f, 255.0f)) << IM_COL32_A_SHIFT);
+}
+
+// Mezcla dos colores: t = 0 → a, t = 1 → b.
+inline ImU32 MixColour(ImU32 a, ImU32 b, float t) {
+    t = ImClamp(t, 0.0f, 1.0f);
+    auto ch = [t](ImU32 x, ImU32 y, int shift) {
+        const float cx = float((x >> shift) & 0xFF);
+        const float cy = float((y >> shift) & 0xFF);
+        return ImU32(cx + (cy - cx) * t) << shift;
+    };
+    return ch(a, b, IM_COL32_R_SHIFT) | ch(a, b, IM_COL32_G_SHIFT) |
+           ch(a, b, IM_COL32_B_SHIFT) | ch(a, b, IM_COL32_A_SHIFT);
+}
+
+inline ImVec2 TextMeasure(ImFont* font, float size, const char* text) {
+    return font ? font->CalcTextSizeA(size, 9999.0f, -1.0f, text)
+                : ImVec2(float(strlen(text)) * size * 0.6f, size);
+}
 
 }  // namespace
 
@@ -983,6 +1033,17 @@ void MenuSystem::RenderGraphicsMenu() {
     ImFont* font = io.Fonts->Fonts.Size > 0 ? io.Fonts->Fonts[0] : nullptr;
     Config& cfg = GetConfig();
 
+    // ── Tiempo ──────────────────────────────────────────────────────────────
+    // dt acotado: si la pantalla estuvo parada, no queremos saltos de animación.
+    const float dt = ImClamp(io.DeltaTime, 0.0f, 0.1f);
+    m_screen_enter = ImMin(1.0f, m_screen_enter + dt * 1000.0f / kEnterMs);
+    const float enter = EaseOut(m_screen_enter);
+    auto tick = [dt](float& t, float ms) { t = ImMax(0.0f, t - dt * 1000.0f / ms); };
+    tick(m_gfx.value_t, kValueMs);
+    tick(m_gfx.arrow_t, kArrowMs);
+    tick(m_gfx.check_t, kCheckMs);
+    m_gfx.press_t = SmoothTo(m_gfx.press_t, m_gfx.press_row >= 0 ? 1.0f : 0.0f, dt, kPressMs);
+
     // Colores tomados de la captura del menú del juego.
     const ImU32 col_panel  = IM_COL32(8, 8, 10, 235);
     const ImU32 col_edge   = IM_COL32(160, 160, 170, 80);
@@ -990,6 +1051,7 @@ void MenuSystem::RenderGraphicsMenu() {
     const ImU32 col_label  = IM_COL32(240, 240, 244, 255);
     const ImU32 col_dim    = IM_COL32(140, 142, 152, 255);
     const ImU32 col_sel    = IM_COL32(0, 163, 163, 255);
+    const ImU32 col_sel_hi = IM_COL32(0, 208, 200, 255);
     const ImU32 col_sel_tx = IM_COL32(4, 22, 24, 255);
     const ImU32 col_foot   = IM_COL32(6, 6, 8, 245);
 
@@ -997,7 +1059,7 @@ void MenuSystem::RenderGraphicsMenu() {
         dl->AddImage(m_backdrop_texture, ImVec2(0, 0), display, ImVec2(0, 0), ImVec2(1, 1),
                      IM_COL32(255, 255, 255, 255));
     }
-    dl->AddRectFilled(ImVec2(0, 0), display, IM_COL32(0, 0, 0, 160), 0);
+    dl->AddRectFilled(ImVec2(0, 0), display, Fade(IM_COL32(0, 0, 0, 160), 0.35f + 0.65f * enter), 0);
 
     // ── Las filas ───────────────────────────────────────────────────────────
     static int quality_idx = static_cast<int>(cfg.quality);
@@ -1006,14 +1068,6 @@ void MenuSystem::RenderGraphicsMenu() {
     static const char* kFpsLabel[] = {"30", "60", "90", "120", "SIN LIMITE"};
 
     std::vector<GameRow> rows;
-    auto cycle_int = [](int value, const int* options, int count, int step) {
-        int idx = 0;
-        for (int i = 0; i < count; ++i) {
-            if (options[i] == value) idx = i;
-        }
-        idx = (idx + step + count) % count;
-        return options[idx];
-    };
 
     {
         GameRow r{"CALIDAD", kQuality[quality_idx], false, false, nullptr};
@@ -1040,7 +1094,6 @@ void MenuSystem::RenderGraphicsMenu() {
         rows.push_back(r);
     }
     {
-        char buf[32];
         int idx = 0;
         for (int i = 0; i < 5; ++i) if (kFps[i] == cfg.target_fps) idx = i;
         GameRow r{"LIMITE DE FPS", kFpsLabel[idx], false, false, nullptr};
@@ -1049,7 +1102,6 @@ void MenuSystem::RenderGraphicsMenu() {
             for (int i = 0; i < 5; ++i) if (kFps[i] == cfg.target_fps) cur = i;
             cfg.target_fps = kFps[(cur + step + 5) % 5];
         };
-        (void)buf;
         rows.push_back(r);
     }
     auto bool_row = [&rows](const char* label, bool& field) {
@@ -1075,6 +1127,7 @@ void MenuSystem::RenderGraphicsMenu() {
         rows.push_back(r);
     };
     percent_row("DETALLE DEL TRAFICO", cfg.traffic_lod_pct, 50, 100, 10);
+    percent_row("DENSIDAD AMBIENTAL", cfg.ambient_density_pct, 25, 300, 25);
 
     auto scale_row = [&rows](const char* label, float& field, float lo, float hi, float step) {
         char buf[32];
@@ -1113,154 +1166,386 @@ void MenuSystem::RenderGraphicsMenu() {
     }
 
     // ── Medidas del panel ───────────────────────────────────────────────────
+    const int row_count = int(rows.size());
+    if (m_gfx.selected_row >= row_count) m_gfx.selected_row = row_count - 1;
+    if (m_gfx.selected_row < 0) m_gfx.selected_row = 0;
+
     const float margin = 24.0f;
     const float panelW = ImMin(1180.0f, display.x - margin * 2.0f);
     const float px = (display.x - panelW) * 0.5f;
     const float pad = 34.0f;
     const float title_h = 68.0f;
     const float footer_h = 58.0f;
+    const float py = 44.0f + (1.0f - enter) * 26.0f;  // entra deslizando desde abajo
     const float avail_h = display.y - 88.0f - footer_h - title_h;
-    const float row_h = ImMax(40.0f, ImMin(58.0f, avail_h / float(rows.size())));
-    const float py = 44.0f;
-    const float panelH = title_h + row_h * float(rows.size()) + 12.0f;
+    // 44 px de alto como mínimo: el dedo tiene que acertar la fila. Si no caben
+    // todas, la lista se desplaza (abajo) en vez de encogerlas.
+    const float row_h = ImClamp(avail_h / float(ImMax(row_count, 1)), 44.0f, 58.0f);
+    const float content_h = row_h * float(row_count);
+    const bool scrollable = content_h > avail_h + 0.5f;
+    const float view_h = scrollable ? avail_h : content_h;
+    const float panelH = title_h + view_h + 12.0f;
+    const float list_top = py + title_h + 6.0f;
 
+    // ── Desplazamiento suave ────────────────────────────────────────────────
+    if (scrollable) {
+        const float max_scroll = ImMax(0.0f, content_h - view_h);
+        if (io.MouseWheel != 0.0f) {
+            m_gfx.scroll_target -= io.MouseWheel * row_h * 2.0f;
+        }
+        const float top = float(m_gfx.selected_row) * row_h;
+        if (top < m_gfx.scroll_target) m_gfx.scroll_target = top;
+        else if (top + row_h > m_gfx.scroll_target + view_h)
+            m_gfx.scroll_target = top + row_h - view_h;
+        m_gfx.scroll_target = ImClamp(m_gfx.scroll_target, 0.0f, max_scroll);
+    } else {
+        m_gfx.scroll_target = 0.0f;
+    }
+    m_gfx.scroll_y = SmoothTo(m_gfx.scroll_y, m_gfx.scroll_target, dt, kScrollMs);
+    if (std::fabs(m_gfx.scroll_y - m_gfx.scroll_target) < 0.4f) m_gfx.scroll_y = m_gfx.scroll_target;
+
+    // ── Panel ───────────────────────────────────────────────────────────────
     dl->AddRectFilled(ImVec2(px + 5, py + 7), ImVec2(px + panelW + 5, py + panelH + 7),
-                      IM_COL32(0, 0, 0, 150), 16.0f);
-    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + panelW, py + panelH), col_panel, 16.0f);
-    dl->AddRect(ImVec2(px, py), ImVec2(px + panelW, py + panelH), col_edge, 16.0f, 0, 2.0f);
+                      Fade(IM_COL32(0, 0, 0, 150), enter), 16.0f);
+    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + panelW, py + panelH), Fade(col_panel, enter), 16.0f);
+    dl->AddRect(ImVec2(px, py), ImVec2(px + panelW, py + panelH), Fade(col_edge, enter), 16.0f, 0, 2.0f);
 
     // ── Título ──────────────────────────────────────────────────────────────
     const float title_size = 42.0f;
     {
-        const char* bar = "II";
-        ImVec2 ts = font ? font->CalcTextSizeA(title_size, 9999, -1.0f, bar)
-                         : ImVec2(title_size, title_size);
-        dl->AddText(font, title_size, ImVec2(px + pad, py + (title_h - ts.y) * 0.5f), col_title, bar);
-        dl->AddText(font, title_size, ImVec2(px + pad + ts.x + 22.0f, py + (title_h - ts.y) * 0.5f),
-                    col_title, "GRAFICOS");
-        dl->AddRectFilled(ImVec2(px + pad, py + title_h - 4.0f),
-                          ImVec2(px + panelW - pad, py + title_h - 1.0f), col_title, 1.0f);
+        const float tx = px + pad + (1.0f - enter) * 14.0f;
+        const ImVec2 ts = TextMeasure(font, title_size, "II");
+        const float ty = py + (title_h - ts.y) * 0.5f;
+        dl->AddText(font, title_size, ImVec2(tx, ty), Fade(col_title, enter), "II");
+        dl->AddText(font, title_size, ImVec2(tx + ts.x + 22.0f, ty), Fade(col_title, enter), "GRAFICOS");
+        dl->AddRectFilled(ImVec2(tx, py + title_h - 4.0f),
+                          ImVec2(px + panelW - pad, py + title_h - 1.0f), Fade(col_title, enter), 1.0f);
     }
 
-    // ── Filas, con el toque resuelto por rectángulos ────────────────────────
+    // ── Toque y selección (se resuelve antes de dibujar) ────────────────────
     const ImVec2 mouse = io.MousePos;
     const bool tapped = io.MouseClicked[0];
+    const bool down = io.MouseDown[0];
     const float token_size = ImMin(30.0f, row_h * 0.55f);
-    // Cursor del menú: como en el juego, siempre hay una fila resaltada; el toque
-    // la mueve. Sin esto el resaltado solo aparecía con el dedo encima.
-    static int selected_row = 0;
-    if (selected_row >= int(rows.size())) selected_row = 0;
-    float row_y = py + title_h + 6.0f;
+
+    int hovered = -1;
     int activated = -1;
-    int direction = 0;
-
-    for (size_t i = 0; i < rows.size(); ++i) {
-        const GameRow& row = rows[i];
-        const ImVec2 rmin(px + 10.0f, row_y);
-        const ImVec2 rmax(px + panelW - 10.0f, row_y + row_h);
-        const bool hovered = mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y &&
-                             mouse.y <= rmax.y;
-        if (hovered && tapped) selected_row = int(i);
-        const bool selected = int(i) == selected_row;
-
-        if (selected) {
-            dl->AddRectFilled(rmin, rmax, col_sel, 3.0f);
+    int direction = 1;
+    if (mouse.y >= list_top && mouse.y <= list_top + view_h &&
+        mouse.x >= px + 10.0f && mouse.x <= px + panelW - 10.0f) {
+        for (int i = 0; i < row_count; ++i) {
+            const float y = list_top + float(i) * row_h - m_gfx.scroll_y;
+            if (mouse.y >= y && mouse.y <= y + row_h) {
+                hovered = i;
+                break;
+            }
         }
-        const ImU32 text_col = selected ? col_sel_tx : col_label;
+    }
+    if (hovered >= 0 && tapped) {
+        m_gfx.selected_row = hovered;
+        activated = hovered;
+        const GameRow& row = rows[hovered];
+        if (!row.is_bool && !row.value.empty()) {
+            // Zona del valor: a la izquierda del texto se resta, a la derecha se suma.
+            const ImVec2 vs = TextMeasure(font, token_size, row.value.c_str());
+            const float val_left = (px + panelW - 10.0f) - 48.0f - vs.x;
+            direction = (mouse.x < val_left - 8.0f) ? -1 : 1;
+        }
+    }
+    // Realimentación al pulsar: la fila bajo el dedo se hunde mientras se toca.
+    m_gfx.press_row = (hovered >= 0 && down) ? hovered : -1;
 
-        // Etiqueta
-        ImVec2 ls = font ? font->CalcTextSizeA(token_size, 9999, -1.0f, row.label)
-                         : ImVec2(strlen(row.label) * token_size * 0.6f, token_size);
-        dl->AddText(font, token_size,
-                    ImVec2(rmin.x + 22.0f, row_y + (row_h - ls.y) * 0.5f), text_col, row.label);
+    // El cambio se aplica antes de dibujar para que el valor nuevo sea el que
+    // entre deslizándose en este mismo frame.
+    if (activated >= 0 && rows[activated].change) {
+        rows[activated].change(direction);
+        if (rows[activated].is_bool) {
+            m_gfx.check_t = 1.0f;
+            m_gfx.check_row = activated;
+        } else if (!rows[activated].value.empty()) {
+            m_gfx.value_t = 1.0f;
+            m_gfx.value_dir = direction;
+            m_gfx.value_row = activated;
+            m_gfx.arrow_t = 1.0f;
+        }
+    }
+
+    // ── Cursor: se desliza hasta la fila elegida (no salta) ─────────────────
+    const float cursor_target = list_top + float(m_gfx.selected_row) * row_h - m_gfx.scroll_y;
+    if (m_gfx.cursor_y < 0.0f) m_gfx.cursor_y = cursor_target;  // primer frame: aparece ya puesto
+    else m_gfx.cursor_y = SmoothTo(m_gfx.cursor_y, cursor_target, dt, kCursorMs);
+    if (std::fabs(m_gfx.cursor_y - cursor_target) < 0.3f) m_gfx.cursor_y = cursor_target;
+
+    // ── Filas ───────────────────────────────────────────────────────────────
+    auto draw_arrow = [&](float cx, float cy, int dir, float pulse, ImU32 col) {
+        const char* g = dir < 0 ? "<" : ">";
+        const float size = token_size * (1.0f + 0.18f * pulse);
+        const ImVec2 gs = TextMeasure(font, size, g);
+        dl->AddText(font, size, ImVec2(cx - gs.x * 0.5f, cy - gs.y * 0.5f), col, g);
+    };
+
+    dl->PushClipRect(ImVec2(px, list_top), ImVec2(px + panelW, list_top + view_h), true);
+
+    {
+        const float sink = 2.0f * m_gfx.press_t;
+        const ImU32 bar = MixColour(col_sel, col_sel_hi, m_gfx.press_t);
+        dl->AddRectFilled(ImVec2(px + 10.0f + sink, m_gfx.cursor_y + sink),
+                          ImVec2(px + panelW - 10.0f - sink, m_gfx.cursor_y + row_h - sink),
+                          Fade(bar, enter), 4.0f);
+    }
+
+    for (int i = 0; i < row_count; ++i) {
+        const GameRow& row = rows[i];
+        const float row_y = list_top + float(i) * row_h - m_gfx.scroll_y;
+        if (row_y + row_h < list_top - 2.0f || row_y > list_top + view_h + 2.0f) continue;
+
+        const bool selected = (i == m_gfx.selected_row);
+        const ImU32 text_col = Fade(selected ? col_sel_tx : col_label, enter);
+        const float mid_y = row_y + row_h * 0.5f;
+
+        const ImVec2 ls = TextMeasure(font, token_size, row.label);
+        dl->AddText(font, token_size, ImVec2(px + 32.0f, mid_y - ls.y * 0.5f), text_col, row.label);
 
         if (row.is_bool) {
-            // La marca, como la casilla del juego.
-            const float bx = rmax.x - 56.0f;
-            const float by = row_y + row_h * 0.5f - 15.0f;
-            dl->AddRect(ImVec2(bx, by), ImVec2(bx + 30.0f, by + 30.0f),
-                        selected ? col_sel_tx : IM_COL32(200, 200, 208, 220), 4.0f, 0, 2.0f);
-            if (row.on) {
-                dl->AddLine(ImVec2(bx + 7, by + 16), ImVec2(bx + 13, by + 22),
-                            selected ? col_sel_tx : IM_COL32(235, 235, 240, 255), 3.5f);
-                dl->AddLine(ImVec2(bx + 13, by + 22), ImVec2(bx + 24, by + 8),
-                            selected ? col_sel_tx : IM_COL32(235, 235, 240, 255), 3.5f);
+            // La casilla del juego: cuadro con la marca dentro.
+            const float bx = px + panelW - 66.0f;
+            const float by = mid_y - 15.0f;
+            // Destello al marcar/desmarcar: un marco que crece y se apaga.
+            if (m_gfx.check_row == i && m_gfx.check_t > 0.0f) {
+                const float k = m_gfx.check_t;
+                const float grow = 10.0f * (1.0f - k);
+                dl->AddRect(ImVec2(bx - grow, by - grow),
+                            ImVec2(bx + 30.0f + grow, by + 30.0f + grow),
+                            Fade(IM_COL32(255, 255, 255, 200), k), 8.0f, 0, 2.0f);
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + 30.0f, by + 30.0f),
+                                  Fade(IM_COL32(255, 255, 255, 90), k), 4.0f);
             }
-            if (hovered && tapped) {
-                activated = int(i);
-                direction = 1;
+            const ImU32 box_col = selected ? Fade(col_sel_tx, enter)
+                                           : Fade(IM_COL32(200, 200, 208, 220), enter);
+            dl->AddRect(ImVec2(bx, by), ImVec2(bx + 30.0f, by + 30.0f), box_col, 4.0f, 0, 2.0f);
+            if (row.on) {
+                const ImU32 tick = selected ? Fade(col_sel_tx, enter)
+                                            : Fade(IM_COL32(235, 235, 240, 255), enter);
+                dl->AddLine(ImVec2(bx + 7, by + 16), ImVec2(bx + 13, by + 22), tick, 3.5f);
+                dl->AddLine(ImVec2(bx + 13, by + 22), ImVec2(bx + 24, by + 8), tick, 3.5f);
             }
         } else if (!row.value.empty()) {
-            // Valor a la derecha, con flechas.
-            ImVec2 vs = font ? font->CalcTextSizeA(token_size, 9999, -1.0f, row.value.c_str())
-                             : ImVec2(row.value.size() * token_size * 0.6f, token_size);
-            const float vy = row_y + (row_h - vs.y) * 0.5f;
-            const float arrow_x = rmax.x - 190.0f;
-            const float nx = ImMax(arrow_x + vs.x + 34.0f, rmax.x - 44.0f);
-            dl->AddText(font, token_size, ImVec2(arrow_x, vy),
-                        selected ? col_sel_tx : col_dim, "<");
-            dl->AddText(font, token_size, ImVec2(nx, vy),
-                        selected ? col_sel_tx : col_dim, ">");
-            dl->AddText(font, token_size, ImVec2(arrow_x + 26.0f, vy), text_col, row.value.c_str());
-
-            if (hovered && tapped) {
-                activated = int(i);
-                direction = (mouse.x < arrow_x + 20.0f) ? -1 : 1;
+            // Valor a la derecha, con las flechas a los lados.
+            const ImVec2 vs = TextMeasure(font, token_size, row.value.c_str());
+            const float val_right = (px + panelW - 10.0f) - 38.0f;
+            float vx = val_right - vs.x;
+            ImU32 vcol = text_col;
+            if (m_gfx.value_row == i && m_gfx.value_t > 0.0f) {
+                // Entrada deslizante: llega desde el lado al que se cambió y se
+                // asienta en 140 ms, mientras el alfa sube de 15 % a 100 %.
+                const float k = EaseOut(1.0f - m_gfx.value_t);
+                vx += float(m_gfx.value_dir) * 26.0f * (1.0f - k);
+                vcol = Fade(text_col, 0.15f + 0.85f * k);
             }
-        } else {
-            // Fila de navegación (abre otra pantalla).
-            if (hovered && tapped) {
-                activated = int(i);
-                direction = 1;
+            const float pulse = (m_gfx.value_row == i) ? m_gfx.arrow_t : 0.0f;
+            ImU32 arrow_col = selected ? col_sel_tx : col_dim;
+            if (pulse > 0.0f) {
+                arrow_col = MixColour(arrow_col,
+                                      selected ? IM_COL32(240, 255, 255, 255) : col_title, pulse);
             }
+            draw_arrow(vx - 18.0f, mid_y, -1, pulse, Fade(arrow_col, enter));
+            dl->AddText(font, token_size, ImVec2(vx, mid_y - vs.y * 0.5f), vcol, row.value.c_str());
+            draw_arrow(val_right + 18.0f, mid_y, 1, pulse, Fade(arrow_col, enter));
         }
-        row_y += row_h;
+    }
+    dl->PopClipRect();
+
+    // ── Barra de posición (solo si la lista no cabe) ────────────────────────
+    if (scrollable) {
+        const float track_x = px + panelW - 13.0f;
+        const float track_top = list_top + 2.0f;
+        const float track_h = view_h - 4.0f;
+        const float thumb_h = ImMax(30.0f, track_h * (view_h / content_h));
+        const float range = ImMax(1.0f, content_h - view_h);
+        const float thumb_y = track_top + (track_h - thumb_h) * ImClamp(m_gfx.scroll_y / range, 0.0f, 1.0f);
+        dl->AddRectFilled(ImVec2(track_x, track_top), ImVec2(track_x + 4.0f, track_top + track_h),
+                          Fade(IM_COL32(140, 144, 156, 45), enter), 2.0f);
+        dl->AddRectFilled(ImVec2(track_x, thumb_y), ImVec2(track_x + 4.0f, thumb_y + thumb_h),
+                          Fade(IM_COL32(0, 200, 200, 170), enter), 2.0f);
     }
 
     // ── Pie: VOLVER / ACEPTAR, como el juego ────────────────────────────────
-    const float fy = display.y - footer_h - 14.0f;
-    dl->AddRectFilled(ImVec2(px, fy), ImVec2(px + panelW, fy + footer_h), col_foot, 10.0f);
-    auto square = [&](float x, const char* glyph, const char* text, ImU32 colour) {
-        const float cy = fy + footer_h * 0.5f;
-        dl->AddRectFilled(ImVec2(x, cy - 15.0f), ImVec2(x + 30.0f, cy + 15.0f), colour, 6.0f);
-        if (font) {
-            ImVec2 gs = font->CalcTextSizeA(26.0f, 9999, -1.0f, glyph);
-            dl->AddText(font, 26.0f, ImVec2(x + 15.0f - gs.x * 0.5f, cy - gs.y * 0.5f),
-                        IM_COL32(10, 10, 12, 255), glyph);
-        }
-        dl->AddText(font, 28.0f, ImVec2(x + 40.0f, cy - 15.0f), col_label, text);
-    };
+    const float fy = display.y - footer_h - 14.0f + (1.0f - enter) * 16.0f;
     const float back_x = px + pad;
-    square(back_x, "B", "VOLVER", IM_COL32(214, 48, 48, 255));
-    square(px + panelW - pad - 250.0f, "A", "ACEPTAR", IM_COL32(60, 190, 80, 255));
-
+    const float accept_x = px + panelW - pad - 250.0f;
     const bool back_hover = mouse.x >= back_x - 10.0f && mouse.x <= back_x + 200.0f &&
                             mouse.y >= fy && mouse.y <= fy + footer_h;
+    const bool accept_hover = mouse.x >= accept_x - 10.0f && mouse.x <= px + panelW - pad &&
+                              mouse.y >= fy && mouse.y <= fy + footer_h;
+
+    dl->AddRectFilled(ImVec2(px, fy), ImVec2(px + panelW, fy + footer_h), Fade(col_foot, enter), 10.0f);
+    auto square = [&](float x, const char* glyph, const char* text, ImU32 colour, bool pressed) {
+        const float cy = fy + footer_h * 0.5f;
+        const ImU32 c = pressed ? MixColour(colour, IM_COL32(255, 255, 255, 255), 0.25f) : colour;
+        const float grow = pressed ? 1.5f : 0.0f;
+        dl->AddRectFilled(ImVec2(x - grow, cy - 15.0f - grow),
+                          ImVec2(x + 30.0f + grow, cy + 15.0f + grow), Fade(c, enter), 6.0f);
+        if (font) {
+            const ImVec2 gs = TextMeasure(font, 26.0f, glyph);
+            dl->AddText(font, 26.0f, ImVec2(x + 15.0f - gs.x * 0.5f, cy - gs.y * 0.5f),
+                        Fade(IM_COL32(10, 10, 12, 255), enter), glyph);
+        }
+        dl->AddText(font, 28.0f, ImVec2(x + 40.0f, cy - 15.0f), Fade(col_label, enter), text);
+    };
+    square(back_x, "B", "VOLVER", IM_COL32(214, 48, 48, 255), back_hover && down);
+    square(accept_x, "A", "ACEPTAR", IM_COL32(60, 190, 80, 255), accept_hover && down);
+
     if (back_hover && tapped) {
         NavigateBack();
-    } else if (mouse.x >= px + panelW - pad - 270.0f && mouse.x <= px + panelW - pad &&
-               mouse.y >= fy && mouse.y <= fy + footer_h && tapped) {
+    } else if (accept_hover && tapped) {
         GetConfig().Save();
         NavigateBack();
     }
+}
 
-    // Cambio efectivo de la fila tocada (una sola por frame, como un mando).
-    if (activated >= 0 && rows[activated].change) {
-        rows[activated].change(direction);
+// ============================================
+// Ventanas sencillas con el lenguaje visual de Gráficos
+// ============================================
+// Créditos, Desarrollo e Idioma eran ventanas de ImGui con la barra de botones
+// pequeña; ahora comparten el panel del menú del juego (oscuro y centrado,
+// título amarillo con el icono de pausa y línea fina, pie VOLVER / ACEPTAR) y
+// entran con el mismo fundido corto. Los widgets siguen siendo de ImGui, pero
+// con la paleta del juego: fondo casi negro, marca y resaltados en turquesa.
+namespace {
+
+constexpr int kGameWindowStyleVars = 7;
+constexpr int kGameWindowColours = 15;
+constexpr float kGameWindowPad = 34.0f;
+constexpr float kGameWindowTitleH = 78.0f;
+constexpr float kGameWindowFooterH = 58.0f;
+
+}  // namespace
+
+void MenuSystem::BeginGameWindow(const char* title, float want_h) {
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 display = io.DisplaySize;
+
+    // Misma entrada que Gráficos: 200 ms de fundido y un deslizamiento corto.
+    const float dt = ImClamp(io.DeltaTime, 0.0f, 0.1f);
+    m_screen_enter = ImMin(1.0f, m_screen_enter + dt * 1000.0f / kEnterMs);
+    const float enter = EaseOut(m_screen_enter);
+
+    const float w = ImMin(1180.0f, display.x - 48.0f);
+    const float h = ImMin(want_h, display.y - 150.0f);
+    const ImVec2 pos((display.x - w) * 0.5f, 56.0f + (1.0f - enter) * 22.0f);
+
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, enter);  // fundido de entrada
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(14.0f, 14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(16.0f, 12.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.031f, 0.031f, 0.039f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.63f, 0.63f, 0.67f, 0.35f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.941f, 0.941f, 0.957f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.55f, 0.56f, 0.60f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.11f, 0.11f, 0.14f, 0.85f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.16f, 0.16f, 0.20f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.20f, 0.20f, 0.24f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.0f, 0.639f, 0.639f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.13f, 0.13f, 0.17f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.45f, 0.45f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.639f, 0.639f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.0f, 0.36f, 0.36f, 0.85f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.0f, 0.45f, 0.45f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.0f, 0.639f, 0.639f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.5f, 0.5f, 0.55f, 0.4f));
+
+    ImGui::Begin(title, nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                 ImGuiWindowFlags_NoSavedSettings);
+
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = ImGui::GetFont();
+
+    // Título a mano: icono de pausa + nombre en mayúsculas + línea fina, igual
+    // que en Gráficos.
+    std::string upper = title ? title : "";
+    for (char& c : upper) c = char(::toupper(static_cast<unsigned char>(c)));
+    const float title_size = 40.0f;
+    const ImVec2 pausa = TextMeasure(font, title_size, "II");
+    const float tx = wp.x + kGameWindowPad;
+    const float ty = wp.y + (kGameWindowTitleH - pausa.y) * 0.5f;
+    const ImU32 col_title = IM_COL32(242, 214, 38, 255);
+    dl->AddText(font, title_size, ImVec2(tx, ty), col_title, "II");
+    dl->AddText(font, title_size, ImVec2(tx + pausa.x + 20.0f, ty), col_title, upper.c_str());
+    dl->AddRectFilled(ImVec2(tx, wp.y + kGameWindowTitleH - 4.0f),
+                      ImVec2(wp.x + ws.x - kGameWindowPad, wp.y + kGameWindowTitleH - 1.0f),
+                      col_title, 1.0f);
+
+    // Cuerpo: un hijo aparte para que el contenido scrollee sin pisar el pie.
+    ImGui::SetCursorPos(ImVec2(kGameWindowPad, kGameWindowTitleH + 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+    ImGui::BeginChild("##cuerpo",
+                      ImVec2(ws.x - kGameWindowPad * 2.0f,
+                             ws.y - kGameWindowTitleH - kGameWindowFooterH - 34.0f),
+                      ImGuiChildFlags_None, ImGuiWindowFlags_None);
+    ImGui::PopStyleVar();
+    // Texto legible en el móvil (el tamaño por defecto son ~13 px).
+    ImGui::SetWindowFontScale(2.0f);
+}
+
+void MenuSystem::EndGameWindow() {
+    ImGui::EndChild();
+
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = ImGui::GetFont();
+
+    const float fy = wp.y + ws.y - kGameWindowFooterH - 14.0f;
+    const float back_x = wp.x + 12.0f + 22.0f;
+
+    // Botón real (invisible) encima del pie: el toque necesario para volver.
+    ImGui::SetCursorPos(ImVec2(12.0f, ws.y - kGameWindowFooterH - 14.0f));
+    const bool back_clicked = ImGui::InvisibleButton("##volver", ImVec2(280.0f, kGameWindowFooterH));
+
+    dl->AddRectFilled(ImVec2(wp.x + 12.0f, fy), ImVec2(wp.x + ws.x - 12.0f, fy + kGameWindowFooterH),
+                      IM_COL32(6, 6, 8, 245), 10.0f);
+    const float cy = fy + kGameWindowFooterH * 0.5f;
+    dl->AddRectFilled(ImVec2(back_x, cy - 15.0f), ImVec2(back_x + 30.0f, cy + 15.0f),
+                      IM_COL32(214, 48, 48, 255), 6.0f);
+    if (font) {
+        const ImVec2 gs = TextMeasure(font, 26.0f, "B");
+        dl->AddText(font, 26.0f, ImVec2(back_x + 15.0f - gs.x * 0.5f, cy - gs.y * 0.5f),
+                    IM_COL32(10, 10, 12, 255), "B");
     }
+    dl->AddText(font, 28.0f, ImVec2(back_x + 40.0f, cy - 15.0f),
+                IM_COL32(240, 240, 244, 255), "VOLVER");
+
+    ImGui::End();
+    ImGui::PopStyleColor(kGameWindowColours);
+    ImGui::PopStyleVar(kGameWindowStyleVars);
+
+    if (back_clicked) NavigateBack();
 }
 
 void MenuSystem::RenderLanguageMenu() {
-    static int selected_lang = static_cast<int>(GetConfig().language);
     const char* languages[] = {"Español", "English", "Francés", "Deutsch", "日本語", "中文"};
+    const int current = static_cast<int>(GetConfig().language);
 
-    if (ImGui::Begin("Idioma")) {
-        RenderWindowButtons();
-        if (ImGui::Combo("Idioma", &selected_lang, languages, 6)) {
-            GetConfig().language = static_cast<Language>(selected_lang);
+    BeginGameWindow("Controles / Idioma", 660.0f);
+    for (int i = 0; i < 6; ++i) {
+        // Filas grandes (58 px) como las del juego: se acierta con el dedo.
+        if (ImGui::Selectable(languages[i], i == current, ImGuiSelectableFlags_None,
+                              ImVec2(0.0f, 58.0f))) {
+            GetConfig().language = static_cast<Language>(i);
         }
     }
-    ImGui::End();
+    EndGameWindow();
 }
 
 void MenuSystem::RenderCheatsMenu() {
@@ -1380,19 +1665,17 @@ void MenuSystem::RenderGraphicsQualityMenu() {
 }
 
 void MenuSystem::RenderCreditsMenu() {
-    if (ImGui::Begin("Créditos")) {
-        RenderWindowButtons();
-        ImGui::Text("Midnight Club: Los Angeles - Xbox 360 Emulation");
-        ImGui::Spacing();
-        ImGui::Text("Desarrollado por:");
-        ImGui::Text("- Xbox Recomp Team");
-        ImGui::Spacing();
-        ImGui::Text("Agradecimientos:");
-        ImGui::Text("- Xbox 360 Community");
-        ImGui::Text("- Dolphin Devs");
-        ImGui::Text("- ReXGlue SDK Contributors");
-    }
-    ImGui::End();
+    BeginGameWindow("Créditos", 640.0f);
+    ImGui::Text("Midnight Club: Los Angeles - Xbox 360 Emulation");
+    ImGui::Spacing();
+    ImGui::Text("Desarrollado por:");
+    ImGui::Text("- Xbox Recomp Team");
+    ImGui::Spacing();
+    ImGui::Text("Agradecimientos:");
+    ImGui::Text("- Xbox 360 Community");
+    ImGui::Text("- Dolphin Devs");
+    ImGui::Text("- ReXGlue SDK Contributors");
+    EndGameWindow();
 }
 
 void MenuSystem::RenderCrashLogsMenu() {
@@ -1491,31 +1774,29 @@ void MenuSystem::RenderHudControls() {
 }
 
 void MenuSystem::RenderDevelopmentModeMenu() {
-    if (ImGui::Begin("Modo Desarrollo")) {
-        RenderWindowButtons();
-        ImGui::Checkbox("Modo Dev", &GetConfig().dev_mode);
-        ImGui::Checkbox("Debug Info", &GetConfig().show_debug_info);
-        RenderHudControls();
+    BeginGameWindow("Modo Desarrollo", 800.0f);
+    ImGui::Checkbox("Modo Dev", &GetConfig().dev_mode);
+    ImGui::Checkbox("Debug Info", &GetConfig().show_debug_info);
+    RenderHudControls();
 
-        ImGui::Spacing();
-        if (ImGui::Button("Ver Function Registry")) {
-            SDL_Log("Registered functions: %d", 30047);
-        }
-        ImGui::Spacing();
-        if (ImGui::Button("Forzar Recompilación")) {
-            // JIT cache clear
-        }
-        ImGui::Spacing();
-
-        if (ImGui::Button("Guardar Configuración")) {
-            GetConfig().Save();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Recargar Configuración")) {
-            GetConfig().Load();
-        }
+    ImGui::Spacing();
+    if (ImGui::Button("Ver Registry", ImVec2(0.0f, 52.0f))) {
+        SDL_Log("Registered functions: %d", 30000);
     }
-    ImGui::End();
+    ImGui::Spacing();
+    if (ImGui::Button("Forzar Recompilación", ImVec2(0.0f, 52.0f))) {
+        // JIT cache clear
+    }
+    ImGui::Spacing();
+
+    if (ImGui::Button("Guardar Configuración", ImVec2(0.0f, 52.0f))) {
+        GetConfig().Save();
+    }
+    ImGui::Spacing();
+    if (ImGui::Button("Recargar Configuración", ImVec2(0.0f, 52.0f))) {
+        GetConfig().Load();
+    }
+    EndGameWindow();
 }
 
 // Reads "MemAvailable" and "MemTotal" kB from /proc/meminfo; returns {total_kb, avail_kb}.

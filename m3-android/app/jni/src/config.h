@@ -104,6 +104,11 @@ struct Config {
     bool shadows = true;
     bool ambient_traffic = true;
     int traffic_lod_pct = 100;
+    // Densidad ambiental (peatones, aparcados y tráfico) en porcentaje sobre lo
+    // que trae el juego. Por debajo del 100 % hay menos gente; por encima, más.
+    // Con el valor de fábrica las calles se ven vacías: al 150 % ya aparece
+    // tráfico (ver docs/team/diagnostico-gpu-24dic.md).
+    int ambient_density_pct = 100;
     // Distancia de dibujo del juego: escala del LOD de la ciudad y del tráfico
     // (1.0 = lo que trae el juego). Se escribe en el guest desde
     // Patch_ScaleTrafficLOD y ApplyDrawDistance (game_hooks.cpp).

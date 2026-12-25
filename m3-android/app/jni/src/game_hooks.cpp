@@ -3122,7 +3122,12 @@ static bool g_density_captured[kAmbientZoneCount] = {};
 static uint32_t g_density_last_pct = 100;
 
 static void MclaApplyAmbientDensity() {
-    const uint32_t pct = REXCVAR_GET(mcla_ambient_density_pct);
+    // La cvar manda si se ha apartado del 100 (pruebas desde cvar_overrides); si
+    // no, el ajuste del menú.
+    const uint32_t from_cvar = REXCVAR_GET(mcla_ambient_density_pct);
+    const uint32_t pct = from_cvar != 100
+                             ? from_cvar
+                             : uint32_t(std::clamp(mcla::GetConfig().ambient_density_pct, 25, 300));
     static float applied_scale = 1.0f;
     const float target_scale = (pct == 100) ? 1.0f : float(pct) / 100.0f;
     if (target_scale == 1.0f && applied_scale == 1.0f) return;
