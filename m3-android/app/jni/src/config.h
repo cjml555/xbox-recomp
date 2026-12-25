@@ -131,6 +131,7 @@ struct Config {
     float gamepad_sensitivity = 1.0f;
     bool vibration_enabled = true;
     bool virtual_gamepad_enabled = true;
+    bool debug_input_log = false;  // opt-in verbose touch/pad/guest-poll traces
     VirtualPadConfig pad;   // virtual pad size/position, edited in-game
 
     // Language

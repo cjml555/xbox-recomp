@@ -58,6 +58,7 @@ bool Config::Save(const std::string& path) {
         j["gamepad_sensitivity"] = gamepad_sensitivity;
         j["vibration_enabled"] = vibration_enabled;
         j["virtual_gamepad_enabled"] = virtual_gamepad_enabled;
+        j["debug_input_log"] = debug_input_log;
 
         // Virtual pad geometry (edited in-game from the edge-swipe drawer)
         j["pad_face_scale"] = pad.face_scale;
@@ -155,6 +156,7 @@ bool Config::Load(const std::string& path) {
         gamepad_sensitivity = j.value("gamepad_sensitivity", gamepad_sensitivity);
         vibration_enabled = j.value("vibration_enabled", vibration_enabled);
         virtual_gamepad_enabled = j.value("virtual_gamepad_enabled", virtual_gamepad_enabled);
+        debug_input_log = j.value("debug_input_log", debug_input_log);
 
         // A hand-edited or stale config must not push controls off-screen.
         auto clampf = [](float v, float lo, float hi, float fallback) {

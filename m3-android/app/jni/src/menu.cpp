@@ -205,7 +205,11 @@ void MenuSystem::Draw(rex::ui::UIDrawContext& ui_draw_context) {
     // game is in the menu the pad is not drawn, but leaving it "visible"
     // makes HitTest() swallow touches that land on the pad's zones (e.g. the
     // right-hand menu buttons). Keep the hit-testing and drawing in sync.
-    GetGamepadManager().SetVirtualGamepadVisible(m_game_running.load());
+    // Keep drawing AND hit-testing in sync with the user's "mostrar mando
+    // virtual" setting: when disabled, pad zones must not swallow menu/game
+    // touches or drive hidden virtual buttons.
+    GetGamepadManager().SetVirtualGamepadVisible(
+        m_game_running.load() && GetConfig().virtual_gamepad_enabled);
 
     // Gamepad A on the main menu is a shortcut for "JUGAR": synthesize a
     // click on the first item so the virtual pad starts the game without
@@ -1551,6 +1555,7 @@ void MenuSystem::RenderPadSettings() {
 
     ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "Ajustes del mando — vista previa en vivo");
     ImGui::Checkbox("Mostrar mando virtual", &cfg.virtual_gamepad_enabled);
+    ImGui::Checkbox("Trazas de entrada (debug)", &cfg.debug_input_log);
 
     ImGui::Separator();
     ImGui::TextUnformatted("Tamaño");

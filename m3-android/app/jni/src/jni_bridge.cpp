@@ -159,19 +159,38 @@ static void PushInputEvent(const RawInputEvent& e) {
 }
 
 // Map Android keycodes to SDL; shared by nativeOnKeyEvent and the input queue.
+// Covers hardware keyboards (letters, digits, space, tab, shift, back, enter)
+// in addition to the D-pad/volume-free keys the app handled originally.
 static bool MapAndroidKey(int androidKey, SDL_Keycode& key, SDL_Scancode& scancode) {
     key = SDLK_UNKNOWN;
     scancode = SDL_SCANCODE_UNKNOWN;
+    if (androidKey >= 29 && androidKey <= 54) {  // KEYCODE_A .. KEYCODE_Z
+        const int offset = androidKey - 29;
+        key = static_cast<SDL_Keycode>(SDLK_A + offset);
+        scancode = static_cast<SDL_Scancode>(SDL_SCANCODE_A + offset);
+        return true;
+    }
+    if (androidKey >= 7 && androidKey <= 16) {  // KEYCODE_0 .. KEYCODE_9
+        const int offset = androidKey - 7;
+        key = static_cast<SDL_Keycode>(SDLK_0 + offset);
+        scancode = static_cast<SDL_Scancode>(SDL_SCANCODE_0 + offset);
+        return true;
+    }
     switch (androidKey) {
-        case 19: key = SDLK_UP;        scancode = SDL_SCANCODE_UP;        break;
-        case 20: key = SDLK_DOWN;      scancode = SDL_SCANCODE_DOWN;      break;
-        case 21: key = SDLK_LEFT;      scancode = SDL_SCANCODE_LEFT;      break;
-        case 22: key = SDLK_RIGHT;     scancode = SDL_SCANCODE_RIGHT;     break;
-        case 61:
-        case 66: key = SDLK_RETURN;    scancode = SDL_SCANCODE_RETURN;    break;
-        case 67: key = SDLK_ESCAPE;    scancode = SDL_SCANCODE_ESCAPE;    break;
-        case 219: key = SDLK_LSHIFT;   scancode = SDL_SCANCODE_LSHIFT;    break;
-        case 220: key = SDLK_RSHIFT;   scancode = SDL_SCANCODE_RSHIFT;    break;
+        case 4:   key = SDLK_ESCAPE;    scancode = SDL_SCANCODE_ESCAPE;    break; // KEYCODE_BACK
+        case 19:  key = SDLK_UP;        scancode = SDL_SCANCODE_UP;        break;
+        case 20:  key = SDLK_DOWN;      scancode = SDL_SCANCODE_DOWN;      break;
+        case 21:  key = SDLK_LEFT;      scancode = SDL_SCANCODE_LEFT;      break;
+        case 22:  key = SDLK_RIGHT;     scancode = SDL_SCANCODE_RIGHT;     break;
+        case 59:  key = SDLK_LSHIFT;    scancode = SDL_SCANCODE_LSHIFT;    break;
+        case 60:  key = SDLK_RSHIFT;    scancode = SDL_SCANCODE_RSHIFT;    break;
+        case 61:  key = SDLK_TAB;       scancode = SDL_SCANCODE_TAB;       break; // KEYCODE_TAB
+        case 62:  key = SDLK_SPACE;     scancode = SDL_SCANCODE_SPACE;     break;
+        case 66:  key = SDLK_RETURN;    scancode = SDL_SCANCODE_RETURN;    break; // KEYCODE_ENTER
+        case 67:  key = SDLK_ESCAPE;    scancode = SDL_SCANCODE_ESCAPE;    break; // KEYCODE_DEL
+        case 82:  key = SDLK_ESCAPE;    scancode = SDL_SCANCODE_ESCAPE;    break; // KEYCODE_MENU
+        case 219: key = SDLK_LSHIFT;    scancode = SDL_SCANCODE_LSHIFT;    break;
+        case 220: key = SDLK_RSHIFT;    scancode = SDL_SCANCODE_RSHIFT;    break;
         default: return false;
     }
     return true;
@@ -179,16 +198,25 @@ static bool MapAndroidKey(int androidKey, SDL_Keycode& key, SDL_Scancode& scanco
 
 // Windows VK code matching the guest's byte_82825050 table for MapAndroidKey's keys.
 static uint16_t AndroidKeyToVk(int androidKey) {
+    if (androidKey >= 29 && androidKey <= 54)  // KEYCODE_A .. KEYCODE_Z
+        return static_cast<uint16_t>(0x41 + (androidKey - 29));
+    if (androidKey >= 7 && androidKey <= 16)   // KEYCODE_0 .. KEYCODE_9
+        return static_cast<uint16_t>(0x30 + (androidKey - 7));
     switch (androidKey) {
-        case 19: return 0x26;  // VK_UP
-        case 20: return 0x28;  // VK_DOWN
-        case 21: return 0x25;  // VK_LEFT
-        case 22: return 0x27;  // VK_RIGHT
-        case 61:
-        case 66: return 0x0D;  // VK_RETURN
-        case 67: return 0x1B;  // VK_ESCAPE
+        case 4:   return 0x1B;  // VK_ESCAPE (KEYCODE_BACK)
+        case 19:  return 0x26;  // VK_UP
+        case 20:  return 0x28;  // VK_DOWN
+        case 21:  return 0x25;  // VK_LEFT
+        case 22:  return 0x27;  // VK_RIGHT
+        case 59:
         case 219: return 0xA0; // VK_LSHIFT
+        case 60:
         case 220: return 0xA1; // VK_RSHIFT
+        case 61:  return 0x09;  // VK_TAB
+        case 62:  return 0x20;  // VK_SPACE
+        case 66:  return 0x0D;  // VK_RETURN
+        case 67:  return 0x1B;  // VK_ESCAPE
+        case 82:  return 0x1B;  // VK_ESCAPE (KEYCODE_MENU)
         default: return 0;
     }
 }
@@ -216,8 +244,11 @@ static void DrainInputQueue() {
             const auto& gp = mcla::GetGamepadManager();
             const bool game_running = mcla::GetMenus().IsGameRunning();
             const bool pad_active = gp.IsVirtualGamepadVisible() && !gp.IsPhysicalConnected();
-            const bool pad_only = game_running && !pad_active &&
-                gp.HitTestVirtual(e.x, e.y) != mcla::VirtualZone::None;
+            // Only swallow touches over the pad's zones when a pad exists but is
+            // hidden because a physical gamepad took over. If the user disabled
+            // the virtual pad entirely, the touches belong to the game UI.
+            const bool pad_only = game_running && mcla::GetConfig().virtual_gamepad_enabled &&
+                !pad_active && gp.HitTestVirtual(e.x, e.y) != mcla::VirtualZone::None;
             SDL_Event motion;
             std::memset(&motion, 0, sizeof(motion));
             motion.type = SDL_EVENT_MOUSE_MOTION;
