@@ -788,3 +788,20 @@ Envueltas las 37 callees de 822C1FA8 que faltaban (todas recompiladas). Perfil
 Los callees suman ~22 ms de los ~52; **los ~30 restantes están en el cuerpo de
 822C1FA8** (2.109 líneas recompiladas), no en las llamadas. Siguiente: bajar
 dentro de 823C9360 (8,5 ms) o atacar el cuerpo (bucles/flags del propio 822C1FA8).
+
+## 28. Contadores de vueltas en los bucles de 822C1FA8 (26 dic)
+
+`MCLA_LoopHits` (contadores +g_loop_hits[] en las etiquetas de los 9 bucles,
+reset cada TickSum de 2 s). Una ventana:
+
+2448=66  24e0=2112  25a4=132  263c=0  2664=66  297c=154  2aa4=0  2b68=0  2c38=154
+
+**El bucle caliente es `loc_822C24E0`: 2.112 vueltas por 2 s ≈ 111 por frame.**
+Recorre una lista de objetos (r31++, r30 += 4 sobre el array; limite en obj+132
+u obj+260), y por elemento valido llama a 822A3998 (wrapper ya envuelto, avg ~0)
+y despues una **llamada virtual** (vtable+104, bctrl). El tiempo de los ~30 ms
+del cuerpo de 822C1FA8 esta en esas ~111 llamadas virtuales por frame (update
+por actor), no en el bucle en si. Siguiente: muestrear los destinos de bctrl.
+
+Instrumentacion: generated/larecomp_recomp.86.cpp (contadores en etiquetas) +
+game_hooks.cpp (definicion y log MCLA_LoopHits).

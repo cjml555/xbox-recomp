@@ -529,6 +529,7 @@ MCLA_TIMED_WRAPPER(rex_sub_821F7D00)
 // tiempo dentro de 90C0, número de esperas, lo que queda y el detalle de cada
 // espera (handle y ms). Además, un resumen por hilo cada 2 s.
 static thread_local double tl_90c0_ms = 0;
+extern "C" uint64_t g_loop_hits[12] = {};
 static thread_local uint32_t tl_90c0_calls = 0;
 static thread_local uint32_t tl_90c0_last_handle = 0;
 static thread_local uint32_t tl_tick_depth = 0;
@@ -580,6 +581,13 @@ extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
     if (ms > max_ms) max_ms = ms;
     const auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
+        SDL_Log("[MCLA_LoopHits] 2448=%llu 24e0=%llu 25a4=%llu 263c=%llu 2664=%llu 297c=%llu 2aa4=%llu 2b68=%llu 2c38=%llu",
+                (unsigned long long)g_loop_hits[0], (unsigned long long)g_loop_hits[1],
+                (unsigned long long)g_loop_hits[2], (unsigned long long)g_loop_hits[3],
+                (unsigned long long)g_loop_hits[4], (unsigned long long)g_loop_hits[5],
+                (unsigned long long)g_loop_hits[6], (unsigned long long)g_loop_hits[7],
+                (unsigned long long)g_loop_hits[8]);
+        for (int i = 0; i < 12; ++i) g_loop_hits[i] = 0;
         SDL_Log("[MCLA_TickSum] tid=%d ticks=%u avg_total=%.1f max_total=%.1f avg_wait=%.1f waits_per_tick=%.1f handle=0x%08X",
                 TicTid(), ticks, sum_ms / ticks, max_ms, sum_wait / ticks,
                 ticks ? double(waits) / ticks : 0.0, tl_90c0_last_handle);
