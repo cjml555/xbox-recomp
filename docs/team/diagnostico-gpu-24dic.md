@@ -805,3 +805,18 @@ por actor), no en el bucle en si. Siguiente: muestrear los destinos de bctrl.
 
 Instrumentacion: generated/larecomp_recomp.86.cpp (contadores en etiquetas) +
 game_hooks.cpp (definicion y log MCLA_LoopHits).
+
+## 29. Las llamadas virtuales del bucle: todas a 8232C3A0 (26 dic)
+
+Contadores sobre el bctrl de loc_822C24E0 (`MCLA_VirtCalls`: destino, veces, ms
+por ventana de 2 s). Una corrida válida (tick 44 ms, 19 ticks/2 s, reloj 100 %,
+1.810 draws):
+
+0x8232C3A0  69x 32.4 ms | 66x 40.4 ms | 66x 35.1 ms   (el resto de huecos, 0)
+
+**Un solo destino**: la llamada virtual (vtable+104) del bucle va siempre a
+`0x8232C3A0`, ~66 veces por 2 s (~3,5 por frame, de las 111 vueltas del bucle)
+y ~0,52 ms por llamada. El resto de las vueltas no llaman (fallan la validez).
+
+Siguiente: envolver 8232C3A0 (MCLA_TIMED_WRAPPER) y sus callees para bajar al
+siguiente nivel; es el update por actor que suma ~35 ms de cada ventana.

@@ -530,6 +530,24 @@ MCLA_TIMED_WRAPPER(rex_sub_821F7D00)
 // espera (handle y ms). Además, un resumen por hilo cada 2 s.
 static thread_local double tl_90c0_ms = 0;
 extern "C" uint64_t g_loop_hits[12] = {};
+
+// Perfil de las llamadas virtuales del bucle loc_822C24E0 (822C1FA8): destino y ns.
+struct MclaIndirectStat { uint32_t target; uint64_t ns; uint32_t count; };
+static MclaIndirectStat g_indirect[32] = {};
+extern "C" uint64_t MclaNowNs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+extern "C" void MclaNoteIndirect(uint32_t target, uint64_t ns) {
+    for (int i = 0; i < 32; ++i) {
+        if (g_indirect[i].count && g_indirect[i].target == target) {
+            g_indirect[i].ns += ns; ++g_indirect[i].count; return;
+        }
+        if (!g_indirect[i].count) {
+            g_indirect[i].target = target; g_indirect[i].ns = ns; g_indirect[i].count = 1; return;
+        }
+    }
+}
 static thread_local uint32_t tl_90c0_calls = 0;
 static thread_local uint32_t tl_90c0_last_handle = 0;
 static thread_local uint32_t tl_tick_depth = 0;
@@ -587,6 +605,23 @@ extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
                 (unsigned long long)g_loop_hits[4], (unsigned long long)g_loop_hits[5],
                 (unsigned long long)g_loop_hits[6], (unsigned long long)g_loop_hits[7],
                 (unsigned long long)g_loop_hits[8]);
+        {
+            MclaIndirectStat top[6] = {};
+            for (int i = 0; i < 32; ++i) {
+                for (int k = 0; k < 6; ++k) {
+                    if (g_indirect[i].ns > top[k].ns) {
+                        for (int m = 5; m > k; --m) top[m] = top[m - 1];
+                        top[k] = g_indirect[i];
+                        break;
+                    }
+                }
+            }
+            SDL_Log("[MCLA_VirtCalls] 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms",
+                    top[0].target, top[0].count, top[0].ns / 1e6, top[1].target, top[1].count, top[1].ns / 1e6,
+                    top[2].target, top[2].count, top[2].ns / 1e6, top[3].target, top[3].count, top[3].ns / 1e6,
+                    top[4].target, top[4].count, top[4].ns / 1e6, top[5].target, top[5].count, top[5].ns / 1e6);
+            for (int i = 0; i < 32; ++i) g_indirect[i] = {};
+        }
         for (int i = 0; i < 12; ++i) g_loop_hits[i] = 0;
         SDL_Log("[MCLA_TickSum] tid=%d ticks=%u avg_total=%.1f max_total=%.1f avg_wait=%.1f waits_per_tick=%.1f handle=0x%08X",
                 TicTid(), ticks, sum_ms / ticks, max_ms, sum_wait / ticks,
