@@ -186,6 +186,9 @@ private:
     // otherwise hold the state lock while pumping SDL and opening devices,
     // blocking the guest's XInputGetState and the pad drawing.
     SDL_Gamepad* m_gamepad = nullptr;
+    // Fallback para joysticks sin mapping SDL (o con nombre en la lista negra
+    // de SDL, p. ej. dispositivos uinput): se lee en crudo bajo m_sdl_mutex.
+    SDL_Joystick* m_raw_joystick = nullptr;
     mutable std::mutex m_sdl_mutex;
 
     bool m_physical_active = false;

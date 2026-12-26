@@ -5,6 +5,7 @@
 #include <SDL3/SDL_joystick.h>
 #include <android/log.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MCLA_GPAD", __VA_ARGS__)
@@ -42,6 +43,129 @@ float ApplyTriggerDeadzone(float v, float dz) {
     return v <= dz ? 0.0f : (v - dz) / (1.0f - dz);
 }
 
+// ── Joysticks sin perfil SDL ────────────────────────────────────────────────
+// SDL3 solo crea un SDL_Gamepad cuando el dispositivo tiene un mapping (base
+// interna, SDL_GameControllerDB o SDL_AddGamepadMapping) y no entra en su lista
+// negra de nombres (p. ej. "uinput-"). Para esos mandos leemos el SDL_Joystick
+// en crudo con una disposición estándar seleccionable desde el menú.
+enum class RawPadLayout { Xbox, PlayStation, Generic };
+
+struct RawButtonMap {
+    int a, b, x, y;
+    int lb, rb, back, start, guide, lstick, rstick;
+    int lt, rt;
+    int dpad_up, dpad_down, dpad_left, dpad_right;  // -1 = usar el hat 0
+};
+
+RawPadLayout PickRawLayout(SDL_Joystick* joy) {
+    const int cfg = std::clamp(GetConfig().raw_joystick_layout, 0, 3);
+    if (cfg == 1) return RawPadLayout::Xbox;
+    if (cfg == 2) return RawPadLayout::PlayStation;
+    if (cfg == 3) return RawPadLayout::Generic;
+    const char* raw_name = SDL_GetJoystickName(joy);
+    std::string name = raw_name ? raw_name : "";
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name.find("xbox") != std::string::npos || name.find("xinput") != std::string::npos)
+        return RawPadLayout::Xbox;
+    if (name.find("playstation") != std::string::npos || name.find("dualshock") != std::string::npos ||
+        name.find("dualsense") != std::string::npos || name.find("ps3") != std::string::npos ||
+        name.find("ps4") != std::string::npos || name.find("ps5") != std::string::npos)
+        return RawPadLayout::PlayStation;
+    return RawPadLayout::Generic;
+}
+
+RawButtonMap RawButtonsFor(RawPadLayout layout, bool has_hat, int num_buttons) {
+    RawButtonMap m{};
+    if (layout == RawPadLayout::PlayStation) {
+        // Cross=b1, circle=b2, square=b0, triangle=b3, L1/R1=b4/b5,
+        // Share/Options/PS=b8/b9/b10, L3/R3=b11/b12, L2/R2=b6/b7.
+        m = {1, 2, 0, 3, 4, 5, 8, 9, 10, 11, 12, 6, 7, -1, -1, -1, -1};
+        if (!has_hat && num_buttons > 16) {
+            m.dpad_up = 13; m.dpad_down = 14; m.dpad_left = 15; m.dpad_right = 16;
+        }
+    } else {
+        // Xbox / genérico: A=b0, B=b1, X=b2, Y=b3, LB/RB=b4/b5,
+        // BACK/START/GUIDE=b6/b7/b8, L3/R3=b9/b10, cruceta=h0 o b11..b14.
+        m = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, -1, -1, 11, 12, 13, 14};
+        if (has_hat) {
+            m.dpad_up = -1; m.dpad_down = -1; m.dpad_left = -1; m.dpad_right = -1;
+        }
+    }
+    return m;
+}
+
+bool UpdateRawJoystickState(SDL_Joystick* joy, GamepadState& state) {
+    if (!joy) return false;
+    const int axes = SDL_GetNumJoystickAxes(joy);
+    const int buttons = SDL_GetNumJoystickButtons(joy);
+    const int hats = SDL_GetNumJoystickHats(joy);
+    if (axes < 2 || buttons < 4) return false;  // no parece un mando
+
+    const RawPadLayout layout = PickRawLayout(joy);
+    const RawButtonMap m = RawButtonsFor(layout, hats > 0, buttons);
+    const auto axis = [&](int i) -> float {
+        return (i >= 0 && i < axes) ? SDL_GetJoystickAxis(joy, i) / 32767.0f : 0.0f;
+    };
+    const auto btn = [&](int i) -> bool {
+        return i >= 0 && i < buttons && SDL_GetJoystickButton(joy, i);
+    };
+
+    // Orden habitual: a0/a1 stick izquierdo, a2/a3 stick derecho, a4/a5
+    // gatillos. Xbox usa a2=LT, a3/a4=stick derecho, a5=RT; PlayStation usa
+    // a2=RX, a3=LT, a4=RT, a5=RY (DualShock/DualSense).
+    int lx = 0, ly = 1, rx = 2, ry = 3, lt_axis = 4, rt_axis = 5;
+    if (axes >= 6) {
+        if (layout == RawPadLayout::Xbox) {
+            rx = 3; ry = 4; lt_axis = 2; rt_axis = 5;
+        } else if (layout == RawPadLayout::PlayStation) {
+            ry = 5; lt_axis = 3; rt_axis = 4;
+        }
+    }
+    state.left_x  = axis(lx);
+    state.left_y  = -axis(ly);
+    state.right_x = axis(rx);
+    state.right_y = -axis(ry);
+    ApplyStickDeadzone(state.left_x, state.left_y, kStickDeadzone);
+    ApplyStickDeadzone(state.right_x, state.right_y, kStickDeadzone);
+
+    state.left_trigger = lt_axis < axes
+        ? ApplyTriggerDeadzone(std::clamp(axis(lt_axis), 0.0f, 1.0f), kTriggerDeadzone)
+        : (btn(m.lt) ? 1.0f : 0.0f);
+    state.right_trigger = rt_axis < axes
+        ? ApplyTriggerDeadzone(std::clamp(axis(rt_axis), 0.0f, 1.0f), kTriggerDeadzone)
+        : (btn(m.rt) ? 1.0f : 0.0f);
+
+    state.a = btn(m.a);
+    state.b = btn(m.b);
+    state.x = btn(m.x);
+    state.y = btn(m.y);
+    state.lb = btn(m.lb);
+    state.rb = btn(m.rb);
+    state.back = btn(m.back);
+    state.start = btn(m.start);
+    state.guide = btn(m.guide);
+    state.lstick = btn(m.lstick);
+    state.rstick = btn(m.rstick);
+
+    const uint8_t hat = hats > 0 ? SDL_GetJoystickHat(joy, 0) : 0;
+    const bool up    = (hat & SDL_HAT_UP)    != 0 || btn(m.dpad_up);
+    const bool down  = (hat & SDL_HAT_DOWN)  != 0 || btn(m.dpad_down);
+    const bool left  = (hat & SDL_HAT_LEFT)  != 0 || btn(m.dpad_left);
+    const bool right = (hat & SDL_HAT_RIGHT) != 0 || btn(m.dpad_right);
+    state.dpad_y = (up ? 1 : 0) - (down ? 1 : 0);
+    state.dpad_x = (right ? 1 : 0) - (left ? 1 : 0);
+
+    static int raw_dbg = 0;
+    if (raw_dbg < 3) {
+        ++raw_dbg;
+        LOGI("GamepadManager: unmapped joystick fallback name=%s axes=%d buttons=%d hats=%d layout=%d",
+             SDL_GetJoystickName(joy) ? SDL_GetJoystickName(joy) : "(none)",
+             axes, buttons, hats, static_cast<int>(layout));
+    }
+    return true;
+}
+
 }  // namespace
 
 GamepadManager::GamepadManager() {
@@ -63,6 +187,10 @@ void GamepadManager::Shutdown() {
         if (m_gamepad) {
             SDL_CloseGamepad(m_gamepad);
             m_gamepad = nullptr;
+        }
+        if (m_raw_joystick) {
+            SDL_CloseJoystick(m_raw_joystick);
+            m_raw_joystick = nullptr;
         }
     }
     std::lock_guard<std::mutex> lk(m_mutex);
@@ -172,6 +300,34 @@ static SDL_Gamepad* FindFirstGamepad(int* joystick_count, int* gamepad_count,
     return found;
 }
 
+static SDL_Joystick* FindFirstRawJoystick(int* count, SDL_Joystick** owned) {
+    SDL_JoystickID* ids = SDL_GetJoysticks(count);
+    if (!ids) return nullptr;
+    const int total = count ? *count : 0;
+    SDL_Joystick* found = *owned;
+    if (found) {
+        bool still_connected = false;
+        for (int i = 0; i < total; ++i) {
+            if (SDL_GetJoystickFromID(ids[i]) == found) {
+                still_connected = true;
+                break;
+            }
+        }
+        if (!still_connected) {
+            SDL_CloseJoystick(found);
+            found = nullptr;
+            *owned = nullptr;
+        }
+    }
+    for (int i = 0; i < total && !found; ++i) {
+        found = SDL_GetJoystickFromID(ids[i]);
+        if (!found) found = SDL_OpenJoystick(ids[i]);
+    }
+    SDL_free(ids);
+    *owned = found;
+    return found;
+}
+
 void GamepadManager::Update() {
     // SDL side first, WITHOUT the state lock. SDL3 only refreshes the
     // gamepad/joystick state when events are pumped or the joysticks updated,
@@ -196,8 +352,19 @@ void GamepadManager::Update() {
         std::lock_guard<std::mutex> slk(m_sdl_mutex);
         SDL_Gamepad* gp = FindFirstGamepad(&joystick_count, &gamepad_count, &m_gamepad);
         if (gp) {
+            if (m_raw_joystick) {
+                SDL_CloseJoystick(m_raw_joystick);
+                m_raw_joystick = nullptr;
+            }
             UpdatePhysicalState(gp, physical);
             have_physical = true;
+        } else if (joystick_count > 0) {
+            // Sin mapping de gamepad (o nombre en la lista negra de SDL):
+            // intenta leer el joystick en crudo antes de volver al pad táctil.
+            SDL_Joystick* joy = FindFirstRawJoystick(nullptr, &m_raw_joystick);
+            if (joy && UpdateRawJoystickState(joy, physical)) {
+                have_physical = true;
+            }
         }
     }
 
@@ -230,14 +397,12 @@ void GamepadManager::Update() {
             LOGI("GamepadManager: physical gamepad disconnected");
         }
         if (joystick_count > 0) {
-            // SDL sees a joystick but has no gamepad mapping for it. Do NOT
-            // mark the state Physical with zeroed buttons: that both makes the
-            // overlay dead (input routing treats touches as physical) and hides
-            // the only working controller. Keep the virtual pad active.
+            // Ni mapping SDL ni lectura cruda útil: no marcar el estado como
+            // Physical con botones a cero (eso dejaría el pad táctil muerto).
             static int unmapped_dbg = 0;
             if (unmapped_dbg < 3) {
                 ++unmapped_dbg;
-                LOGW("GamepadManager: unmapped joystick (joysticks=%d gamepads=%d); virtual pad stays active",
+                LOGW("GamepadManager: unmapped joystick unusable (joysticks=%d gamepads=%d); virtual pad stays active",
                      joystick_count, gamepad_count);
             }
         }
@@ -900,19 +1065,24 @@ void GamepadManager::SetVibration(float left, float right) {
         m_current_state.right_motor = right;
     }
 
-    // Rumble only an already-open physical pad. m_gamepad is opened/closed by
-    // Update() under m_sdl_mutex; off the pad, this is a no-op (no device, no
-    // rumble) and the SDL call is made outside both locks.
+    // Rumble only an already-open physical pad or raw joystick. Both handles
+    // are opened/closed by Update() under m_sdl_mutex; off the pad this is a
+    // no-op and the SDL call is made outside both locks.
     SDL_Gamepad* gamepad = nullptr;
+    SDL_Joystick* raw = nullptr;
     {
         std::lock_guard<std::mutex> slk(m_sdl_mutex);
         gamepad = m_gamepad;
+        raw = m_raw_joystick;
     }
-    if (!gamepad) return;
-    SDL_RumbleGamepad(gamepad,
-        static_cast<uint16_t>(left  * 0xFFFF),
-        static_cast<uint16_t>(right * 0xFFFF),
-        (left > 0.0f || right > 0.0f) ? 1000 : 0);
+    const uint16_t low = static_cast<uint16_t>(left * 0xFFFF);
+    const uint16_t high = static_cast<uint16_t>(right * 0xFFFF);
+    const uint32_t duration = (left > 0.0f || right > 0.0f) ? 1000 : 0;
+    if (gamepad) {
+        SDL_RumbleGamepad(gamepad, low, high, duration);
+    } else if (raw) {
+        SDL_RumbleJoystick(raw, low, high, duration);
+    }
 }
 
 GamepadManager& GetGamepadManager() {

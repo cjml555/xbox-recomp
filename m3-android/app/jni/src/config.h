@@ -140,6 +140,10 @@ struct Config {
     bool vibration_enabled = true;
     bool virtual_gamepad_enabled = true;
     bool debug_input_log = false;  // opt-in verbose touch/pad/guest-poll traces
+    // Disposición de botones para joysticks sin perfil SDL (0=auto, 1=Xbox,
+    // 2=PlayStation, 3=genérico). Permite corregir A/B intercambiados sin
+    // recompilar ni depender de la base de mappings de SDL.
+    int raw_joystick_layout = 0;
     VirtualPadConfig pad;   // virtual pad size/position, edited in-game
 
     // Language

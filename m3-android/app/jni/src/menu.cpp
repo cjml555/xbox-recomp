@@ -214,7 +214,7 @@ void MenuSystem::Draw(rex::ui::UIDrawContext& ui_draw_context) {
     // Gamepad A on the main menu is a shortcut for "JUGAR": synthesize a
     // click on the first item so the virtual pad starts the game without
     // touching the touchscreen or the START/MENU button.
-    const bool gamepad_a_down = GetGamepadManager().GetState().a;
+    const bool gamepad_a_down = GetConfig().use_gamepad && GetGamepadManager().GetState().a;
     if (m_current_state == MenuState::MainMenu && !m_game_running.load()
         && gamepad_a_down && !m_last_gamepad_a) {
         const float margin = 30.0f;
@@ -1841,7 +1841,12 @@ void MenuSystem::RenderPadSettings() {
     ImGui::SetWindowFontScale(1.6f);
 
     ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "Ajustes del mando — vista previa en vivo");
+    ImGui::Checkbox("Usar mando", &cfg.use_gamepad);
     ImGui::Checkbox("Mostrar mando virtual", &cfg.virtual_gamepad_enabled);
+    ImGui::Checkbox("Vibración", &cfg.vibration_enabled);
+    ImGui::SliderFloat("Sensibilidad stick", &cfg.gamepad_sensitivity, 0.25f, 3.0f, "%.2fx");
+    const char* raw_layouts[] = {"Automático", "Xbox", "PlayStation", "Genérico"};
+    ImGui::Combo("Mapeo mando sin perfil", &cfg.raw_joystick_layout, raw_layouts, 4);
     ImGui::Checkbox("Trazas de entrada (debug)", &cfg.debug_input_log);
 
     ImGui::Separator();
