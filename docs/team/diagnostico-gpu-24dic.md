@@ -670,3 +670,28 @@ draws / 144 pases / 89 %): no_impostors +0,3 % draws, noprops −0,1 %,
 noparticles +1,9 %, noambientlayer −0,3 %, noao −0,3 % — todas a cero. Con el
 hilo de comandos ya libre, ni no_impostors (que daba −5 % con sombras ON) se
 separa del ruido.
+
+## 22. El reparto del tick que queda: es la GPU (26 dic)
+
+Con la subida sin copia y sombras apagadas, el tick son ~78 ms (banco) / ~81 ms
+(conduciendo). La línea TickSum con el handle añadido (game_hooks.cpp) lo cierra:
+
+`MCLA_TickSum tid=6953 ticks=14 avg_total=128.0 avg_wait=127.7 waits_per_tick=1.0 handle=0xF80004C8`
+
+- Una sola espera por tick, `waits_per_tick=1.0`, y `avg_wait ≈ avg_total`: el
+  tiempo propio del tick es ~0,2 ms.
+- El handle es el semáforo de *render done* (ver sección 1.2 y 1.6): el hilo de
+  render lo señaliza cuando la GPU da por terminada la escena. **El tick dura lo
+  que tarda la GPU.**
+- Comprobación por lados: sombras ON conduciendo 3.697 draws → 162 ms (≈44 µs
+  por draw); sombras OFF 1.846 → 81 ms (≈44 µs). En el banco parado el arco es
+  distinto (3.390 draws → 276 ms, ≈81 µs por draw): la vista fija pesa más por
+  píxel. O sea, con todo optimizado, el frame lo manda la GPU y escala con los
+  draws (≈44 µs cada uno conduciendo).
+
+**Aviso de método (y de un fallo nuevo):** la corrida de comprobación de hoy
+(b_sh_h) acabó en el **menú de PAUSA** (captura) — 2.245 draws y tick 126 ms. El
+banco solo es comparable con la misma escena; la pausa (u otro estado) cambia
+los draws ±25 %. Antes de cada comparación del banco, mirar la captura.
+
+Instrumentación añadida: handle en la línea TickSum (game_hooks.cpp, APK).

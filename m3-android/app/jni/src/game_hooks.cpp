@@ -518,9 +518,9 @@ extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
     if (ms > max_ms) max_ms = ms;
     const auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
-        SDL_Log("[MCLA_TickSum] tid=%d ticks=%u avg_total=%.1f max_total=%.1f avg_wait=%.1f waits_per_tick=%.1f",
+        SDL_Log("[MCLA_TickSum] tid=%d ticks=%u avg_total=%.1f max_total=%.1f avg_wait=%.1f waits_per_tick=%.1f handle=0x%08X",
                 TicTid(), ticks, sum_ms / ticks, max_ms, sum_wait / ticks,
-                ticks ? double(waits) / ticks : 0.0);
+                ticks ? double(waits) / ticks : 0.0, tl_90c0_last_handle);
         sum_ms = 0; sum_wait = 0; max_ms = 0; ticks = 0; waits = 0; last = now;
     }
 }
