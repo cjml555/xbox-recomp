@@ -479,3 +479,18 @@ draws 3.333, pases 1.432, reloj 49 %):
 
 `notrees` con una sola ronda había dado −5,2 %; con tres queda en −0,3 %: era
 casualidad. Solo `noimpostors` se sostiene fuera de la dispersión de la base.
+
+## 16. El conjunto: sombras apagadas + sin impostores + compuertas cerradas (25 dic)
+
+Tres rondas conduciendo (config: shadows=false, no_impostors=true,
+ambient_traffic=false, densidad 150 %):
+
+| | draws/frame | pases/frame | reloj del mundo | tick |
+|---|---|---|---|---|
+| base (sombras ON, tráfico ON) | 3.333 | 1.432 | 487 ms/s (49 %) | 205 ms |
+| conjunto | 1.796 (r3 1.310) | 892 (−38 %) | 779 ms/s (78 %) | 129 ms |
+
+−46 % de draws, reloj del mundo del 49 % al 78 %, tick de 205 a 129 ms. La
+tercera ronda (1.310 draws, 90 % de reloj, 102 ms) apunta a una ruta más
+despejada; aun con esa dispersión el conjunto casi multiplica por 1,6 la
+velocidad de simulación. `noimpostors` ya está en el menú como SIN IMPOSTORES.

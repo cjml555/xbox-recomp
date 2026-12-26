@@ -109,6 +109,9 @@ struct Config {
     // Con el valor de fábrica las calles se ven vacías: al 150 % ya aparece
     // tráfico (ver docs/team/diagnostico-gpu-24dic.md).
     int ambient_density_pct = 100;
+    // Sin impostores lejanos: deja de crear sus cuatro render targets (medido:
+    // -5 % de draws y -3,8 % de pases, ver docs/team/diagnostico-gpu-24dic.md #15).
+    bool no_impostors = false;
     // Distancia de dibujo del juego: escala del LOD de la ciudad y del tráfico
     // (1.0 = lo que trae el juego). Se escribe en el guest desde
     // Patch_ScaleTrafficLOD y ApplyDrawDistance (game_hooks.cpp).
