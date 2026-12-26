@@ -563,3 +563,15 @@ llamaba "peor" (+16 a +25 %) era la ruta. noambientlayer sí hace algo visual
 Con esto, las opciones de desarrollo y de contenido quedan agotadas: la única
 palanca grande de contenido son las sombras (ya en el menú) y noimpostors
 (−5 %). El banco estacionario queda como método para futuros A/B de contenido.
+
+### A/B de sombras en el banco estacionario (3 rondas cada lado)
+
+| banco (parado, densidad 150) | draws/frame | pases/frame | reloj | tick |
+|---|---|---|---|---|
+| sombras ON | 3.390 (3.269/3.390/3.467) | 1.563 | 35 % (34/35/35) | 276 ms |
+| sombras OFF | 1.843 (1.843/1.852/1.821) | 997 | 71 % (72/71/71) | 118 ms |
+| diferencia | −45,6 % | −36,2 % | +366 ms/s (×2,05) | −158 ms |
+
+Ambos lados apretados (±3 % y ±0,8 %): es el número limpio de las sombras.
+(Nota: parado el reloj con sombras ON es 35 % frente al 49 % conduciendo — la
+vista de aparición pesa más; la comparación válida es dentro del banco.)
