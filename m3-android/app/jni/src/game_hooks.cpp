@@ -38,6 +38,19 @@
 REXCVAR_DEFINE_BOOL(mcla_no_shadows, false, "MCLA",
                     "Apagar las fases de sombra del juego (menos draws por frame)");
 
+// Opciones de desarrollo del juego (tabla de 541 nodos) portadas de LAReComp.
+// Se leen en inicio o al cargar el mundo, así que se reafirman cada frame.
+REXCVAR_DEFINE_BOOL(mcla_no_trees, false, "MCLA",
+                    "Sin vegetacion: salta el parseo de arboles y arbustos (menos draws)");
+REXCVAR_DEFINE_BOOL(mcla_no_impostors, false, "MCLA",
+                    "Sin objetivos de impostores (ahorra 4 render targets y sus pases)");
+REXCVAR_DEFINE_BOOL(mcla_fast_vehicle_shadows, false, "MCLA",
+                    "Sombra barata de los coches (se lee en cada draw de sombra de coche)");
+REXCVAR_DEFINE_BOOL(mcla_no_race_shadows, false, "MCLA",
+                    "Sin sombras de los sistemas de carrera");
+REXCVAR_DEFINE_BOOL(mcla_no_fs_blur, false, "MCLA",
+                    "Sin el objeto de desenfoque a pantalla completa");
+
 // Cierra las tres compuertas de aparición ambiental (tráfico, peatones y coches
 // aparcados). Menos coches y viandantes es menos geometría que dibujar.
 REXCVAR_DEFINE_BOOL(mcla_no_ambient_spawn, false, "MCLA",
@@ -3206,10 +3219,89 @@ static void MclaProbeAmbientZones() {
 }
 
 // Tick por frame del juego (es donde LARecomp cuelga sus funciones de frame).
+// Opciones de desarrollo del juego. El retail registra ~540 nodos (stubs
+// muertos en 0x827A76E0..0x827B8598) cuyo campo +4 es un puntero a la cadena
+// ASCII del valor. El recorte comercial les quitó el parser, así que todos los
+// consumidores ven el campo vacío. Escribiendo ahí el puntero a "1" vuelven a
+// la vida. Portado de LAReComp (dev_options.cpp + debug_options_table.inc):
+//   notrees        -> salta el parseo de la vegetación (sub_82310478)
+//   noimpostors    -> no crea los cuatro render targets de impostores (sub_8230B778)
+//   fastVehShadows -> sombra barata de los coches (se lee en cada draw de sombra)
+//   noraceshadows  -> sin sombras de los sistemas de carrera
+//   nofsblur       -> sin el objeto de desenfoque a pantalla completa
+// Varias se leen una sola vez (arranque o carga del mundo), así que se
+// reafirman cada frame: es lo que permite que tomen efecto sin reiniciar.
+struct DebugOption {
+    const char* name;
+    uint32_t value_addr;
+};
+#include "debug_options_table.inc"
+
+static constexpr uint32_t kDbgScratchStart = 0x827A76E0u;
+static uint32_t g_dbg_scratch_cursor = kDbgScratchStart;
+
+// La cadena "1" se parkea una sola vez en los bytes muertos de las stubs.
+static uint32_t MclaDebugOptionValueOn() {
+    static uint32_t addr = 0;
+    if (!addr) {
+        uint8_t* base = mcla::GetMembase();
+        if (!base) return 0;
+        addr = g_dbg_scratch_cursor;
+        base[addr] = '1';
+        base[addr + 1] = 0;
+        g_dbg_scratch_cursor += 8;
+    }
+    return addr;
+}
+
+static const DebugOption* MclaFindDebugOption(const char* name) {
+    for (const auto& opt : kDebugOptions) {
+        if (strcmp(opt.name, name) == 0) return &opt;
+    }
+    return nullptr;
+}
+
+static void MclaApplyDebugOptions() {
+    static const struct {
+        const char* cvar;
+        const char* option;
+    } kPerf[] = {
+        {"mcla_no_trees", "notrees"},
+        {"mcla_no_impostors", "noimpostors"},
+        {"mcla_fast_vehicle_shadows", "fastVehShadows"},
+        {"mcla_no_race_shadows", "noraceshadows"},
+        {"mcla_no_fs_blur", "nofsblur"},
+    };
+    static uint32_t last_written[5] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    for (size_t i = 0; i < 5; ++i) {
+        const bool on = [&] {
+            switch (i) {
+                case 0: return REXCVAR_GET(mcla_no_trees);
+                case 1: return REXCVAR_GET(mcla_no_impostors);
+                case 2: return REXCVAR_GET(mcla_fast_vehicle_shadows);
+                case 3: return REXCVAR_GET(mcla_no_race_shadows);
+                default: return REXCVAR_GET(mcla_no_fs_blur);
+            }
+        }();
+        const uint32_t value = on ? MclaDebugOptionValueOn() : 0u;
+        if (value == last_written[i]) continue;
+        const DebugOption* opt = MclaFindDebugOption(kPerf[i].option);
+        if (!opt) continue;
+        mcla::WriteGuestBE32(opt->value_addr, value);
+        last_written[i] = value;
+        SDL_Log("[MCLA_DebugOpt] %s = %u @ 0x%08X", kPerf[i].option, value ? 1 : 0, opt->value_addr);
+    }
+}
+
+// Se aplican también en el arranque (antes de que el juego lea las opciones de
+// carga): en el tick de frame ya es tarde para notrees/noimpostors.
+extern "C" void MclaApplyDebugOptionsBoot() { MclaApplyDebugOptions(); }
+
 void Patch_DeltaTimePre() {
     MclaApplyShadowPhaseMask();
     MclaApplyAmbientSpawnGates();
     MclaApplyAmbientDensity();
+    MclaApplyDebugOptions();
     if (REXCVAR_GET(mcla_ambient_probe)) MclaProbeAmbientZones();
 }
 
