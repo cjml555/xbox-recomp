@@ -517,3 +517,9 @@ ve cosas distintas. Por eso las sombras solas (85 %) salen por encima del
 "conjunto" (78 %): las demás palancas (noimpostors, compuertas) quedan dentro
 del ruido de la ruta y no se pueden separar con 3 rondas. Para A/B finos a este
 nivel harían falta más rondas o una ruta fija.
+
+Resolución con sombras apagadas (tráfico ON, densidad 150 %, 3 rondas):
+480x270 → draws 1.965 (2.239/1.740/1.965), pases 983, reloj 79 % (72/85/79 %),
+tick 115 ms. 640x360 daba 1.646 draws y 85 %: bajar un 44 % los píxeles no
+mejora (los draws no deberían cambiar con la resolución; lo que cambia es la
+ruta). Otra vez: el cuello son los draws, no los píxeles.
