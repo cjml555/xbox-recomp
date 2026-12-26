@@ -3277,7 +3277,7 @@ static void MclaApplyDebugOptions() {
         const bool on = [&] {
             switch (i) {
                 case 0: return REXCVAR_GET(mcla_no_trees);
-                case 1: return REXCVAR_GET(mcla_no_impostors);
+                case 1: return REXCVAR_GET(mcla_no_impostors) || mcla::GetConfig().no_impostors;
                 case 2: return REXCVAR_GET(mcla_fast_vehicle_shadows);
                 case 3: return REXCVAR_GET(mcla_no_race_shadows);
                 default: return REXCVAR_GET(mcla_no_fs_blur);

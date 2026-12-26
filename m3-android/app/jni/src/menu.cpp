@@ -1114,6 +1114,7 @@ void MenuSystem::RenderGraphicsMenu() {
     bool_row("IMPOSTOR SHADOWS", cfg.imposter_shadows);
     bool_row("DESENFOQUE DE FONDO", cfg.dof_enabled);
     bool_row("SOMBRAS", cfg.shadows);
+    bool_row("SIN IMPOSTORES", cfg.no_impostors);
     bool_row("TRAFICO AMBIENTAL", cfg.ambient_traffic);
     bool_row("RUBBER BANDING", cfg.rubber_banding);
 
