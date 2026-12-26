@@ -833,3 +833,14 @@ calls=138 avg=0,3 ms max=1,7 (138 = 69 externas + recursión), ~35-40 ms por
 ventana; 822A9930 no registra. Cuerpo de 411 líneas en larecomp_recomp.92.cpp,
 sin bucles, con recursión y 2 llamadas indirectas. Comprueba obj+656 == 3 y
 obj+48 != 0 antes. Siguiente: muestrear esas 2 indirectas.
+
+## 31. Las dos indirectas de 822AA040: 82335AA8 se lleva todo (26 dic)
+
+Muestreadas las dos llamadas indirectas de 822AA040 (lr 0x822AA260 y 0x822AA304)
+con MclaNoteIndirect. Ventana de 2 s:
+
+0x822AA040 69x 42.6ms | 0x82335AA8 69x 41.5ms | 0x822AA310 69x 0.3ms
+
+La segunda (0x822AA310) no pesa; **la primera va a 0x82335AA8 y se lleva 35-42
+ms por ventana en 69 llamadas (~0,6 ms cada una)**. 82335AA8 existe recompilada
+(larecomp_recomp.36.cpp, tabla 0x82335AA8). Siguiente: envolverla y bajar.
