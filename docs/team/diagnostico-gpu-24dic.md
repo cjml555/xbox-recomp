@@ -650,3 +650,23 @@ Conduciendo, conjunto + tráfico ON (densidad 150, 3 rondas):
 
 **Reloj del mundo 92 %, tick 87 ms, pases ÷6 y los mismos draws.** Del 49 % del
 principio (sombras ON, copias) al 92 %.
+
+## 21. Mediciones que faltaban, con la subida sin copia (26 dic)
+
+Escalera completa conduciendo (tráfico ON, densidad 150, 3 rondas):
+
+| configuración | reloj | ticks/ventana | tick | pases | draws |
+|---|---|---|---|---|---|
+| sombras ON (base) | 64 % (64/61/78) | 10 | 162 ms | 210 | 3.697 |
+| sólo sombras OFF | 94 % (88/99/94) | 17 | 81 ms | 175 | 1.828 |
+| conjunto + tráfico | 92 % (92/92/95) | 16 | 87 ms | 164 | 1.928 |
+
+Comparado con las mismas filas medidas con copias: base 49 % / 205 ms; sombras
+OFF 85 % / 105 ms. La subida sin copia ayuda también con sombras ON (49 → 64 %),
+aunque sigue siendo el cuello la GPU (3.700 draws).
+
+Opciones de contenido re-medidas en el banco (1 ronda cada una, base 1.785
+draws / 144 pases / 89 %): no_impostors +0,3 % draws, noprops −0,1 %,
+noparticles +1,9 %, noambientlayer −0,3 %, noao −0,3 % — todas a cero. Con el
+hilo de comandos ya libre, ni no_impostors (que daba −5 % con sombras ON) se
+separa del ruido.
