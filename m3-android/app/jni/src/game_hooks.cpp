@@ -483,6 +483,9 @@ MCLA_TIMED_WRAPPER(rex_sub_823042D8)
 MCLA_TIMED_WRAPPER(rex_sub_82304330)
 MCLA_TIMED_WRAPPER(rex_sub_82305690)
 MCLA_TIMED_WRAPPER(rex_sub_82305740)
+// Destino de la llamada virtual del bucle 24e0 (VirtCalls) y su callee.
+MCLA_TIMED_WRAPPER(rex_sub_822AA040)
+MCLA_TIMED_WRAPPER(rex_sub_822A9930)
 // Callees de 822C1FA8 (el update, 44,7 ms/frame).
 MCLA_TIMED_WRAPPER(rex_sub_822A3998)
 MCLA_TIMED_WRAPPER(rex_sub_821BD910)

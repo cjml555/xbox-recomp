@@ -820,3 +820,16 @@ y ~0,52 ms por llamada. El resto de las vueltas no llaman (fallan la validez).
 
 Siguiente: envolver 8232C3A0 (MCLA_TIMED_WRAPPER) y sus callees para bajar al
 siguiente nivel; es el update por actor que suma ~35 ms de cada ventana.
+
+## 30. 822AA040: el destino virtual real (0,3 ms/llamada) (26 dic)
+
+Corregida la instrumentación (leía ctx.ctr DESPUÉS del bctrl y el llamador lo
+machaca → el primer "destino", 0x8232C3A0, no era una función). Leyendo el ctr
+ANTES de la llamada, el destino real de la llamada virtual del bucle 24e0 es
+**0x822AA040** (69x 40,3 ms / 66x 32,9 ms / 69x 40,4 ms por ventana).
+
+Envuelta 822AA040 y su único callee (822A9930): TickProf da 822AA040
+calls=138 avg=0,3 ms max=1,7 (138 = 69 externas + recursión), ~35-40 ms por
+ventana; 822A9930 no registra. Cuerpo de 411 líneas en larecomp_recomp.92.cpp,
+sin bucles, con recursión y 2 llamadas indirectas. Comprueba obj+656 == 3 y
+obj+48 != 0 antes. Siguiente: muestrear esas 2 indirectas.
