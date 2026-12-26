@@ -769,3 +769,22 @@ GPU + 9,8 espera de semáforo + ~10 de otros. `822C1FA8` es una función
 recompilada de 2.109 líneas con ~40 callees (822C4EB8 ×10, 822C52C8 ×5,
 822C4EC8 ×5...) y recursión a sí misma. Siguiente: envolver esos callees para
 bajar por debajo de ella.
+
+## 27. Callees de 822C1FA8 envueltos: el peso está en su propio cuerpo (26 dic)
+
+Envueltas las 37 callees de 822C1FA8 que faltaban (todas recompiladas). Perfil
+(banco, frame 105 ms, reloj 100 %):
+
+| función | avg |
+|---|---|
+| 822C1FA8 (update) | 51,9 ms |
+| 82305D00 (espera render + swap) | 46,4 ms |
+| 823C9360 | 8,5 ms |
+| 822C52C8 | 4,9 ms |
+| 821FC588 | 3,3 ms |
+| 822BF110 | 2,4 ms |
+| resto de callees | <1 ms |
+
+Los callees suman ~22 ms de los ~52; **los ~30 restantes están en el cuerpo de
+822C1FA8** (2.109 líneas recompiladas), no en las llamadas. Siguiente: bajar
+dentro de 823C9360 (8,5 ms) o atacar el cuerpo (bucles/flags del propio 822C1FA8).
