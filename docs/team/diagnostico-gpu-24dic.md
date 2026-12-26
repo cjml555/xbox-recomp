@@ -710,3 +710,24 @@ del memcpy (¿qué páginas se re-suben y por qué).
 
 Instrumentación: `g_sm_phase_us[4..5]` y `g_sm_hw_bytes` en
 vulkan/shared_memory.cpp; línea "GPU request cpu ... (memcpy, barrera; MB/s)".
+
+## 24. El volumen: clear_memory_page_state olvidaba cada frame lo subido (26 dic)
+
+Instrumentado el volumen (líneas "GPU upload volume" y "GPU invalidaciones"):
+- 10.465–10.932 subidas/s, ~15 KB de media → 145–169 MB/s (alguna corrida 2,4 GB/s);
+- invalidaciones del guest 300–460/s; ensanchadas a 64 páginas = ~29.000 págs/s;
+- con invalidación fina (log2=0) el guest solo invalida 860 págs/s pero se suben
+  48.700 → algo más marcaba páginas inválidas.
+
+Ese algo es `clear_memory_page_state` (default **true**): al final de cada frame
+llama a SetSystemPageBlocksValidWithGpuDataWritten(), que **borra el bit de válido
+de todas las páginas subidas por la CPU** → el frame siguiente las re-sube todas.
+
+A/B en el banco (sombras OFF, 3 rondas): con false → tick 67/66/62 ms (mediana
+66) y reloj 94/95/96 % contra 78 ms y 89 % de base; con el default cambiado y sin
+cvar: tick 67,3 / reloj 95 %. Subidas: 4.140/s de 370 KB (en vez de 11.000 de
+15 KB).
+
+Riesgo anotado en la cvar: "may break memory coherency" (las páginas siguen
+vigiladas: una escritura del guest las invalida por falta de protección). Si
+aparecen artefactos, revertir a true.
