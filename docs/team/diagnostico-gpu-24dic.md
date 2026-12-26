@@ -885,3 +885,14 @@ por ventana ~6,6 ms) y sus 16 callees -> todos 0,0 salvo 8234F9A0 0,1 ms.
 
 Conclusion: el coste esta en el propio cuerpo de 8232A1B0 (operaciones y
 memoria); no hay mas llamadas donde bajar sin un perfil a nivel de instruccion.
+
+## 35. 823C9360 es una espera de semaforo, no trabajo (26 dic)
+
+823C9360 (23 llamadas/2 s = 1 por frame, avg 7,3 ms) -> 8246CAF0 (86 lineas):
+construye un objeto en pila (821C8FE0), comprueba r31+11364>0, llama a 8246C960
+(r31+9260), y luego 821C90C0 con r3 = *(r31+11404) (la espera de semaforo) y
+821C9108. 821C8FE0/821C9030 se llaman ~50.600 veces por ventana (global) pero
+0,0 ms. Wait90 por hilo: varios hilos con avg 6,5-7 ms por espera.
+
+Conclusion: los ~7 ms de 823C9360 son una espera de semaforo contra otro hilo,
+no CPU. No es atacable como el resto; el update real es lo ya cartografiado.
