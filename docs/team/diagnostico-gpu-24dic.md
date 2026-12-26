@@ -872,3 +872,16 @@ top-10 con % y resto. Ejemplo (llamadas = 1311, 25 destinos, 91.8 ms):
 llamada medida dos veces. Descontado: de los ~34 ms de 82335AA8, ~24 ms estan en
 sus indirectas (maximo 82327278 con 6.3%) y ~10 ms en su cuerpo/callees directos.
 Ningun destino supera ya el 6%: el update esta repartido entre ~10 funciones.
+
+## 34. 82327278 -> 8232A1B0: el coste esta en su propio cuerpo (26 dic)
+
+`sub_82327278` es un thunk de 52 lineas: copia 64 bytes (4 lvx128/stvx128) y
+termina en un bctrl a *(obj+112) con r3 = obj + *(obj+116). Instrumentado el
+bctrl: el destino es **0x8232A1B0** (VirtCalls: 22x 4,8 ms).
+
+8232A1B0 (larecomp_recomp.86.cpp): 262 lineas, 0 bucles, 0 indirectas, 16
+callees directos. Envueltos todos: 8232A1B0 avg=0,3 ms max=0,5-1,2 (22 llamadas
+por ventana ~6,6 ms) y sus 16 callees -> todos 0,0 salvo 8234F9A0 0,1 ms.
+
+Conclusion: el coste esta en el propio cuerpo de 8232A1B0 (operaciones y
+memoria); no hay mas llamadas donde bajar sin un perfil a nivel de instruccion.
