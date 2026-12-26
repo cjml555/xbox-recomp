@@ -27,3 +27,6 @@ bool Hook_GameGetSession(rex::ppc::Register& r1, rex::ppc::Register& r2);
 // byte_82825050 table) into the latch consumed by Hook_KeyboardFeed.
 // Defined at global scope like the generated Hook_* implementations.
 void FeedGuestKey(uint16_t vk, bool down);
+// Aplica las opciones de desarrollo del juego (notrees, noimpostors, ...) en el
+// arranque, antes de que el guest lea nada. Se llama tras Runtime::Setup.
+extern "C" void MclaApplyDebugOptionsBoot();

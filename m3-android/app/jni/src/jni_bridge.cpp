@@ -586,6 +586,11 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
     }
     LOGI("Runtime initialized (xstart at 0x%08X)", kXstartAddress);
 
+    // Opciones de desarrollo del juego (notrees, noimpostors...): se leen al
+    // cargar el mundo o en el arranque, así que hay que escribirlas ya, antes de
+    // que el guest lea nada (los ticks de frame llegan tarde).
+    MclaApplyDebugOptionsBoot();
+
     // Self-test: verify the AAudio output driver works on this device before the
     // guest code requests it during gameplay. Opens and closes a stream once.
     // This is diagnostic-only and never blocks boot on failure.
