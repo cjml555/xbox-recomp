@@ -310,8 +310,10 @@ void GamepadManager::QueueReleaseLocked(VirtualZone z) {
     // fall between two samples; NotifyGuestPoll shortens this as soon as the
     // guest sees the press, so a control does not feel sticky.
     m_release_at_ms[idx] = std::max(m_release_at_ms[idx], now + PressHoldMs());
-    if (m_press_cap_at_ms[idx] == 0)
-        m_press_cap_at_ms[idx] = now + kMaxLatchMs;
+    // Re-arm the "keep it down until the guest sees it" cap from the lift: a
+    // press held longer than kMaxLatchMs had its cap expire while it was still
+    // down, so the lift was left with no retry at all.
+    m_press_cap_at_ms[idx] = std::max(m_press_cap_at_ms[idx], now + kMaxLatchMs);
 }
 
 int64_t GamepadManager::PressHoldMs() const {
@@ -654,12 +656,17 @@ VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
     if (in_circ(sx, sy, {L.face.x, L.face.y + fg}, fr)) return VirtualZone::A;
     if (in_circ(sx, sy, {L.face.x - fg, L.face.y}, fr)) return VirtualZone::X;
 
-    // D-pad arms (same centres and radii used when drawing).
-    const float dg = L.dpad_r * L.dpad_gap, dr = L.dpad_hit_r;
-    if (in_circ(sx, sy, {L.dpad.x, L.dpad.y - dg}, dr)) return VirtualZone::DPadUp;
-    if (in_circ(sx, sy, {L.dpad.x, L.dpad.y + dg}, dr)) return VirtualZone::DPadDown;
-    if (in_circ(sx, sy, {L.dpad.x - dg, L.dpad.y}, dr)) return VirtualZone::DPadLeft;
-    if (in_circ(sx, sy, {L.dpad.x + dg, L.dpad.y}, dr)) return VirtualZone::DPadRight;
+    // D-pad arms: hit-test the exact rectangles RenderVirtualGamepad draws
+    // (short side dpad_r*1.7, long side dpad_r*2.0, centred on the arm position).
+    // The old circular test used dpad_hit_r = 0.77*dpad_r, so the outer part of
+    // every drawn arm — including the whole tip — was dead: the player pressed
+    // the visible arm and the direction did not register.
+    const float dg = L.dpad_r * L.dpad_gap;
+    const float arm_long = L.dpad_r * 2.0f, arm_short = L.dpad_r * 1.7f;
+    if (in_rect(sx, sy, {L.dpad.x, L.dpad.y - dg}, arm_short, arm_long)) return VirtualZone::DPadUp;
+    if (in_rect(sx, sy, {L.dpad.x, L.dpad.y + dg}, arm_short, arm_long)) return VirtualZone::DPadDown;
+    if (in_rect(sx, sy, {L.dpad.x - dg, L.dpad.y}, arm_long, arm_short)) return VirtualZone::DPadLeft;
+    if (in_rect(sx, sy, {L.dpad.x + dg, L.dpad.y}, arm_long, arm_short)) return VirtualZone::DPadRight;
 
     // Sticks.
     if (in_circ(sx, sy, L.left_stick, L.stick_hit_r))  return VirtualZone::LeftStick;
