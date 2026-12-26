@@ -748,3 +748,24 @@ memcpy 175 ms/s (antes 362). Verificado con el default cambiado y sin cvar: tick
 
 El reloj del mundo está **clavado en el 100 %** (tope): la simulación ya corre a
 tiempo real; lo que queda es margen (tick 46 ms).
+
+## 26. Perfil del update: 822C1FA8 se lleva 44,7 ms por frame (26 dic)
+
+Los wrappers de la cadena del bucle no logueaban porque 821BD7C0/82131790/82131508
+no retornan (la macro mide al volver). Envueltas las llamadas por frame del
+bucle (82131508), el perfil por ventana de 2 s da (banco, sombras OFF):
+
+| función | avg |
+|---|---|
+| **822C1FA8** | **44,7 ms** |
+| 82305D00 (espera render + swap) | 34,2 ms |
+| 82135DB8 (espera de semáforo) | 9,8 ms |
+| 822C52C8 | 5,1 ms |
+| 822BF110 | 4,1 ms |
+| resto | <1 ms |
+
+El frame son ~105 ms (19 ticks/2 s, reloj 100 %): 44,7 update + 34,2 espera de
+GPU + 9,8 espera de semáforo + ~10 de otros. `822C1FA8` es una función
+recompilada de 2.109 líneas con ~40 callees (822C4EB8 ×10, 822C52C8 ×5,
+822C4EC8 ×5...) y recursión a sí misma. Siguiente: envolver esos callees para
+bajar por debajo de ella.
