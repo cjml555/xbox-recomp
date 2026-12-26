@@ -461,3 +461,7 @@ y la palmera sigue en pantalla: no se ha demostrado.
 (+1,3 %), reloj 49 %, tick 204 ms — sus rondas (3.254–3.484) se solapan con la
 base (3.273–3.575). Sin efecto demostrable (la opción sí se aplica: el log del
 arranque da fastVehShadows=1).
+
+`nofsblur`, 3 rondas conduciendo: draws 3.295 (−1,1 %), pases 1.424 (−0,5 %),
+reloj 48 %, tick 214 ms — rondas 3.256–3.374, dentro de la base (3.273–3.575).
+Sin efecto demostrable (la opción sí se aplica: nofsblur=1 en el arranque).
