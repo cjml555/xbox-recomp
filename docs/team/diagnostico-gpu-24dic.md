@@ -456,3 +456,8 @@ Medido conduciendo (densidad 150 %, sombras ON, 3 rondas):
 Las tres rondas con la opción (3.160–3.176) quedan por debajo de la más baja de
 la base (3.273): es real, aunque pequeño. `notrees` dio −5 % con una sola ronda
 y la palmera sigue en pantalla: no se ha demostrado.
+
+`fastVehShadows`, 3 rondas conduciendo: draws 3.283 (−1,5 %), pases 1.450
+(+1,3 %), reloj 49 %, tick 204 ms — sus rondas (3.254–3.484) se solapan con la
+base (3.273–3.575). Sin efecto demostrable (la opción sí se aplica: el log del
+arranque da fastVehShadows=1).
