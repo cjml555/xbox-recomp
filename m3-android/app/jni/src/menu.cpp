@@ -1176,16 +1176,21 @@ void MenuSystem::RenderGraphicsMenu() {
     const float pad = 34.0f;
     const float title_h = 68.0f;
     const float footer_h = 58.0f;
-    const float py = 44.0f + (1.0f - enter) * 26.0f;  // entra deslizando desde abajo
-    const float avail_h = display.y - 88.0f - footer_h - title_h;
+    const float py_base = 44.0f;
+    const float py = py_base + (1.0f - enter) * 26.0f;  // entra deslizando desde abajo
+    // El alto útil se calcula con el panel ya bajado (py_base), no con la
+    // posición animada, para que las filas no cambien de tamaño al entrar.
+    const float avail_h = display.y - py_base - title_h - footer_h - 18.0f - margin;
     // 44 px de alto como mínimo: el dedo tiene que acertar la fila. Si no caben
     // todas, la lista se desplaza (abajo) en vez de encogerlas.
     const float row_h = ImClamp(avail_h / float(ImMax(row_count, 1)), 44.0f, 58.0f);
     const float content_h = row_h * float(row_count);
     const bool scrollable = content_h > avail_h + 0.5f;
     const float view_h = scrollable ? avail_h : content_h;
-    const float panelH = title_h + view_h + 12.0f;
     const float list_top = py + title_h + 6.0f;
+    // El pie va dentro del panel, como en el menú DISPLAY del juego.
+    const float fy = list_top + view_h + 6.0f;
+    const float panelH = (fy - py) + footer_h + 12.0f;
 
     // ── Desplazamiento suave ────────────────────────────────────────────────
     if (scrollable) {
@@ -1369,8 +1374,7 @@ void MenuSystem::RenderGraphicsMenu() {
                           Fade(IM_COL32(0, 200, 200, 170), enter), 2.0f);
     }
 
-    // ── Pie: VOLVER / ACEPTAR, como el juego ────────────────────────────────
-    const float fy = display.y - footer_h - 14.0f + (1.0f - enter) * 16.0f;
+    // ── Pie: VOLVER / ACEPTAR, como el juego (dentro del panel) ─────────────
     const float back_x = px + pad;
     const float accept_x = px + panelW - pad - 250.0f;
     const bool back_hover = mouse.x >= back_x - 10.0f && mouse.x <= back_x + 200.0f &&
@@ -1378,7 +1382,8 @@ void MenuSystem::RenderGraphicsMenu() {
     const bool accept_hover = mouse.x >= accept_x - 10.0f && mouse.x <= px + panelW - pad &&
                               mouse.y >= fy && mouse.y <= fy + footer_h;
 
-    dl->AddRectFilled(ImVec2(px, fy), ImVec2(px + panelW, fy + footer_h), Fade(col_foot, enter), 10.0f);
+    dl->AddRectFilled(ImVec2(px + 2.0f, fy), ImVec2(px + panelW - 2.0f, fy + footer_h),
+                      Fade(col_foot, enter), 12.0f);
     auto square = [&](float x, const char* glyph, const char* text, ImU32 colour, bool pressed) {
         const float cy = fy + footer_h * 0.5f;
         const ImU32 c = pressed ? MixColour(colour, IM_COL32(255, 255, 255, 255), 0.25f) : colour;

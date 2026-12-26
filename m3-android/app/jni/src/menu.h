@@ -168,7 +168,38 @@ private:
     ImTextureID m_icon_actualizar = 0;
     ImTextureID m_icon_salir = 0;
 
+    // ── Animaciones del menú dibujado a mano ────────────────────────────────
+    // El estado vive aquí (y no en `static` de la función) para que sea un solo
+    // sitio, sin reservar memoria por frame y sin sorpresas entre pantallas.
+    struct HandDrawnAnim {
+        int selected_row = 0;   // fila del cursor
+        float cursor_y = -1.0f; // Y de la barra turquesa; <0 = aún sin situar
+        float value_t = 0.0f;   // 1→0: entrada deslizante del valor (kValueMs)
+        int value_dir = 1;      // hacia dónde entró el valor (-1 / +1)
+        int value_row = -1;
+        float arrow_t = 0.0f;   // 1→0: pulso de las flechas
+        float check_t = 0.0f;   // 1→0: destello de la casilla
+        int check_row = -1;
+        float scroll_y = 0.0f;      // desplazamiento real (suavizado)
+        float scroll_target = 0.0f; // desplazamiento pedido
+        float press_t = 0.0f;       // 1 = fila hundida bajo el dedo
+        int press_row = -1;
+    };
+    HandDrawnAnim m_gfx;
+    float m_screen_enter = 1.0f;  // 0→1 al entrar en una pantalla (kEnterMs)
+
+    // Reinicia las animaciones de entrada al cambiar de pantalla.
+    void StartScreenEnter() {
+        m_screen_enter = 0.0f;
+        m_gfx.cursor_y = -1.0f;
+        m_gfx.press_row = -1;
+        m_gfx.press_t = 0.0f;
+        m_gfx.scroll_y = 0.0f;
+        m_gfx.scroll_target = 0.0f;
+    }
+
     void SwitchToState(MenuState state) {
+        if (state != m_current_state) StartScreenEnter();
         m_previous_state = m_current_state;
         m_current_state = state;
     }
@@ -197,6 +228,13 @@ private:
 
     void DrawMenuItem(const std::string& label, bool* selected, const MenuItem& item);
     void DrawButton(const std::string& label, float width = 0);
+
+    // Ventanas sencillas (Créditos, Desarrollo, Idioma) con el mismo lenguaje
+    // visual que el menú de Gráficos: panel oscuro centrado, título amarillo con
+    // el icono de pausa, y el pie VOLVER / ACEPTAR. Solo cambian los widgets de
+    // dentro, que se dibujan con la paleta del juego.
+    void BeginGameWindow(const char* title, float want_h = 700.0f);
+    void EndGameWindow();
 };
 
 // Global menu instance
