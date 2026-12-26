@@ -412,3 +412,30 @@ por lo mismo: sin coches cerca, la distancia de LOD no cambia nada.
 **Lo que sí está claro a estas alturas:** el orden de las palancas. Sombras apagadas: −47 % de draws y
 casi el doble de velocidad de simulación. Todo lo demás que queda (tráfico, LOD, distancia de dibujo)
 depende de la escena y hay que medirlo donde se note.
+
+## 14. Tráfico medido conduciendo: compuertas sí, LOD no (25 dic)
+
+Paradas en el punto de aparición las tres variantes salían iguales porque la calle está vacía. El
+protocolo bueno es medir **con el acelerador pisado** toda la ventana (60 s): el recorrido atraviesa
+calles con vida. El RT del pad está en `(2064,57)` (rectángulo x 1999..2129, y 26..88) — un toque en
+`x=2160` queda fuera y el coche no se mueve.
+
+Protocolo v5 (`scratch/run_variant5.sh`), tres rondas por variante, mediana de las tres:
+
+| variante (densidad 150 %, sombras ON) | draws/frame | pases/frame | reloj del mundo | tick |
+|---|---|---|---|---|
+| tráfico ON, LOD 100 % | 3.333 | 1.432 | 487 ms/s (49 %) | 205 ms |
+| **compuertas cerradas** | **2.843 (−14,7 %)** | 1.246 | 523 ms/s (52 %) | 209 ms |
+| LOD 50 % | 3.208 (−3,7 %) | 1.379 | 482 ms/s (48 %) | 206 ms |
+
+- **Cerrar las compuertas de aparición sí se nota con tráfico a la vista:** las tres rondas del caso
+  cerrado (2.781–2.967 draws) quedan por debajo de las tres del caso abierto (3.273–3.575), y el
+  reloj del mundo sube 3–5 puntos. Es un −15 % de draws, no el ruido.
+- **El LOD del tráfico al 50 % no demuestra nada:** −3,7 % de mediana y se solapa con la ronda más
+  baja del caso abierto. Se queda en el port como ajuste disponible, sin esperar ganancia.
+- El **tick no se mueve** en ninguna (202–215 ms): lo que cambia es cuantos draws se preparan, no
+  el tiempo de un frame de la simulación a esta velocidad.
+
+La densidad ambiental (150 %) es lo que hace aparecer coches: al 100 % de fábrica la ciudad se ve
+vacía. Ver el arreglo de la densidad en el commit del 25 dic (el segfault del generador de peatones
+era la densidad componiéndose a infinito, no el port).
