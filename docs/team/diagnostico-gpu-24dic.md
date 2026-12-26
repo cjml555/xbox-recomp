@@ -535,3 +535,31 @@ ruta). Otra vez: el cuello son los draws, no los píxeles.
   subir los draws: o no hace nada y es la ruta, o algo raro. Queda anotado sin
   veredicto. Otras tres cvars del mismo mecanismo sin medir: noparticles,
   noprops, noambientlayer.
+
+## 17. Banco estacionario (protocolo v6): bajar el ruido de ±15 % a ±0,8 %
+
+Conducir no es comparable: dentro de una corrida los draws/frame van de 1.100 a
+3.300 según en qué calle caiga la ventana, y entre rondas la ruta diverge. Para
+ajustes de CONTENIDO (partículas, props, capas) construimos un banco
+estacionario: mismo arranque, coche quieto en el punto de aparición (misma
+cámara, misma escena), medir 40 s tras cargar el mundo. Script: run_bench.sh.
+
+Repetibilidad del banco (sombras OFF, 3 rondas): draws 1.843 / 1.852 / 1.821
+(±0,8 %), pases 997/1010/988, reloj 71-72 %, tick 117/118/118. Temperaturas
+47-50 °C, sin throttling.
+
+Con el banco, las tres opciones de contenido restantes (1 ronda cada una):
+
+| opción | draws | vs base | imagen |
+|---|---|---|---|
+| noprops | 1.844 | +0,1 % | idéntica (0,11 % de píxeles) |
+| noparticles | 1.847 | +0,2 % | idéntica (0,11 %) |
+| noambientlayer | 1.880 | +2,0 % | cambia (2,25 % de píxeles) |
+
+Ninguna da ganancia; con el banco queda claro que lo que el protocolo conduciendo
+llamaba "peor" (+16 a +25 %) era la ruta. noambientlayer sí hace algo visual
+(2,25 % de píxeles) sin ganancia medible. `notrees` sigue sin efecto.
+
+Con esto, las opciones de desarrollo y de contenido quedan agotadas: la única
+palanca grande de contenido son las sombras (ya en el menú) y noimpostors
+(−5 %). El banco estacionario queda como método para futuros A/B de contenido.
