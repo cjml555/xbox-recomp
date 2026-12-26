@@ -633,3 +633,20 @@ Nota: con sombras encendidas (sección 9) era neutro porque el frame lo mandaba
 la GPU; ahora que las sombras no están, manda la CPU del hilo de comandos.
 
 Commit en rexglue-sdk: 7ab7f69 (instrumentación + default true).
+
+## 20. Conjunto completo con la subida sin copia (26 dic)
+
+Banco estacionario, sombras OFF + no_impostors + compuertas cerradas (3 rondas):
+reloj 89 % (89/86/89), 15 ticks/ventana, 1.765 draws, 139 pases. El tick mediano
+(96 ms) sale mayor que con las sombras solas (78) pero es inofensivo: ambos dan
+15 ticks/ventana y 59,4 vs 59,6 ms simulados por tick.
+
+Conduciendo, conjunto + tráfico ON (densidad 150, 3 rondas):
+
+| | tick | reloj | pases/frame | draws/frame |
+|---|---|---|---|---|
+| conjunto + tráfico, con copias (sección 16) | 138 ms | 73 % | 1.009 | 1.926 |
+| conjunto + tráfico, sin copia | 87 ms (88/87/81) | 92 % (92/92/95) | 164 | 1.928 |
+
+**Reloj del mundo 92 %, tick 87 ms, pases ÷6 y los mismos draws.** Del 49 % del
+principio (sombras ON, copias) al 92 %.
