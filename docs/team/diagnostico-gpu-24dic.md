@@ -844,3 +844,16 @@ con MclaNoteIndirect. Ventana de 2 s:
 La segunda (0x822AA310) no pesa; **la primera va a 0x82335AA8 y se lleva 35-42
 ms por ventana en 69 llamadas (~0,6 ms cada una)**. 82335AA8 existe recompilada
 (larecomp_recomp.36.cpp, tabla 0x82335AA8). Siguiente: envolverla y bajar.
+
+## 32. 82335AA8: el coste esta repartido entre varias indirectas (26 dic)
+
+Envuelta 82335AA8 (939 lineas, 5 bucles, 24 indirectas, 16 callees: los 15
+envueltos) y muestreadas las 24 indirectas. Ventana de 2 s:
+
+0x82327278 22x 5.8ms | 0x82336128 44x 3.8ms | 0x82568F10 90x 3.4ms |
+0x8232EA78 44x 2.5ms | 0x825666A0 180x 2.2ms
+
+Suman ~18 ms de los ~38-40 de la ventana: el coste esta repartido entre varias
+llamadas (y el resto entre las demas indirectas/callees/cuerpo). No hay un unico
+destino dominante como antes; para seguir habria que atacar los mayores
+(82327278, 82336128, 82568F10) o mirar el reparto agregado por destino.
