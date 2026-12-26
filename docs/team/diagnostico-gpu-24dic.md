@@ -731,3 +731,20 @@ cvar: tick 67,3 / reloj 95 %. Subidas: 4.140/s de 370 KB (en vez de 11.000 de
 Riesgo anotado en la cvar: "may break memory coherency" (las páginas siguen
 vigiladas: una escritura del guest las invalida por falta de protección). Si
 aparecen artefactos, revertir a true.
+
+## 25. Invalidación fina: reloj del mundo al 100 % (26 dic)
+
+Con clear_memory_page_state=false, cada fallo de escritura seguía invalidando
+hasta 64 páginas (256 KB, shared_memory_invalidation_pages_log2=6). Con =0
+(solo la página escrita), banco, sombras OFF, 3 rondas:
+
+| | tick | ticks/2 s | reloj | subidas/s |
+|---|---|---|---|---|
+| clear=false (log2=6) | 66-67 ms | 16 | 94-95 % | 4.140 (370 KB) |
+| **+ log2=0** | **40/50/46 → 46 ms** | 20 | **1002/998/1002 → 100 %** | 837 (4 KB) |
+
+memcpy 175 ms/s (antes 362). Verificado con el default cambiado y sin cvar: tick
+49 ms, reloj 995 ms/s (100 %), draws 1.909.
+
+El reloj del mundo está **clavado en el 100 %** (tope): la simulación ya corre a
+tiempo real; lo que queda es margen (tick 46 ms).
