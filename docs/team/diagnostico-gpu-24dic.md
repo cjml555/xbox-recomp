@@ -506,3 +506,14 @@ compuertas abiertas, 3 rondas conduciendo):
 
 El tráfico cuesta ~5 puntos de reloj y ~130 draws sobre el conjunto; la ganancia
 grande (−42 % de draws, 49 % → 73 % de reloj) se mantiene con la ciudad llena.
+
+Sólo sombras apagadas (tráfico ON, densidad 150 %, 3 rondas conduciendo):
+draws 1.569 / 2.152 / 1.646 → mediana 1.646 (−50,6 %), pases 849, reloj 85 %
+(85/74/86 %), tick 105 ms (105/128/97).
+
+**Ojo con el ruido a este nivel:** con las sombras apagadas la dispersión entre
+rondas sube a ±15 % (1.569–2.152) — en 66 s se recorre más ciudad y cada ronda
+ve cosas distintas. Por eso las sombras solas (85 %) salen por encima del
+"conjunto" (78 %): las demás palancas (noimpostors, compuertas) quedan dentro
+del ruido de la ruta y no se pueden separar con 3 rondas. Para A/B finos a este
+nivel harían falta más rondas o una ruta fija.
