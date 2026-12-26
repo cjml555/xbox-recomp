@@ -575,3 +575,31 @@ palanca grande de contenido son las sombras (ya en el menú) y noimpostors
 Ambos lados apretados (±3 % y ±0,8 %): es el número limpio de las sombras.
 (Nota: parado el reloj con sombras ON es 35 % frente al 49 % conduciendo — la
 vista de aparición pesa más; la comparación válida es dentro del banco.)
+
+## 18. ¿En qué se va la CPU de cada draw? Desglose instrumentado (26 dic)
+
+Con las sombras apagadas el backend se gastaba ~530 ms/s de cada segundo en
+traducir draws (12.000 draws/s → ~45 µs por draw). Instrumentamos IssueDraw
+con diez cronómetros (línea "GPU draw cpu (ms/s)" del log, junto a "GPU rate"):
+
+| fase | ms/s (banco, sombras OFF) | por draw |
+|---|---|---|
+| prim (PrimitiveProcessor::Process) | 207–238 | ~18 µs |
+| emit (vertex buffers, index buffer, emit) | 193–241 | ~18 µs |
+| bindings (UpdateSystemConstantValues + UpdateBindings) | 43–45 | ~3,6 µs |
+| tex (RequestTextures) | 41–44 | ~3,5 µs |
+| rt (RenderTargetCache::Update) | 14 | ~1,2 µs |
+| samplers | 8–9 | 0,7 µs |
+| shader (modificación + traducción) | 6–7 | 0,5 µs |
+| pipeline (ConfigurePipeline + handle) | 5–6 | 0,5 µs |
+| vista (viewport) | 3–4 | 0,3 µs |
+| setup (análisis previo + BeginSubmission) | 3 | 0,2 µs |
+
+**Dos cosas que esto descarta:** el pipeline (5–6 ms/s) y la traducción de
+shaders (6–7 ms/s) NO son el coste — el cache de Xenia funciona. Y lo caro es
+`prim` (procesar índices: cache + conversiones) y `emit` (pedir páginas de
+memoria compartida de los vertex buffers y del memexport — el mismo sitio
+`mem_comp_pagina` que provoca ~9.300 cierres/s).
+
+Instrumentación en `rexglue-sdk/src/graphics/vulkan/command_processor.cpp`
+(`g_draw_phase_us[11]` y marcas `phase_mark(idx)`).
