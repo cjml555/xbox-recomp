@@ -603,3 +603,33 @@ memoria compartida de los vertex buffers y del memexport — el mismo sitio
 
 Instrumentación en `rexglue-sdk/src/graphics/vulkan/command_processor.cpp`
 (`g_draw_phase_us[11]` y marcas `phase_mark(idx)`).
+
+## 19. El coste estaba en RequestRange: la subida sin copia vuelve, y ahora sí gana
+
+Desglose fino (mismas líneas instrumentadas, banco, sombras OFF):
+- `GPU prim cpu`: parseo 1 ms/s, indices 1 ms/s, **peticion 169–206 ms/s**
+  (casi todo `prim` es `shared_memory_.RequestRange` del índice).
+- `vfetch` 180–207 ms/s: el bucle de residencia de vertex buffers, que llama a
+  RequestRange por cada fetch constant.
+- `GPU request cpu`: merge 2, alloc 2, lock+scan 87–101, **upload 332–334 ms/s**.
+
+O sea: ∼400 de los 530 ms/s del backend son `shared_memory_->RequestRange` →
+`UploadRanges` (≈9.300 subidas/s, una por draw).
+
+`shared_memory_host_writes=true` (la subida sin copia implementada en la sección 9,
+que con sombras encendidas no daba nada) **con sombras apagadas gana mucho**
+(3 rondas, banco):
+
+| banco, sombras OFF | tick | reloj | pases/frame | draws |
+|---|---|---|---|---|
+| copias (antiguo) | 117/118/118 ms | 71-72 % | ~1.000 | ~1.840 |
+| **sin copia (host_writes)** | **77/79/76 ms** | **89-90 %** | **140-153** | ~1.790 |
+
+−34 % de tick, reloj del 71 % al 89 %, pases ÷7. Confirmado también sin cvar
+con el nuevo valor por defecto (tick 78, reloj 89 %, 144 pases). El camino cae a
+copias si no hay memoria device-local visible por el host.
+
+Nota: con sombras encendidas (sección 9) era neutro porque el frame lo mandaba
+la GPU; ahora que las sombras no están, manda la CPU del hilo de comandos.
+
+Commit en rexglue-sdk: 7ab7f69 (instrumentación + default true).
