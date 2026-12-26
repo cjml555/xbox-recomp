@@ -50,6 +50,14 @@ REXCVAR_DEFINE_BOOL(mcla_no_race_shadows, false, "MCLA",
                     "Sin sombras de los sistemas de carrera");
 REXCVAR_DEFINE_BOOL(mcla_no_fs_blur, false, "MCLA",
                     "Sin el objeto de desenfoque a pantalla completa");
+REXCVAR_DEFINE_BOOL(mcla_no_ao, false, "MCLA",
+                    "Sin oclusion ambiental (opcion de desarrollo 'noao')");
+REXCVAR_DEFINE_BOOL(mcla_no_particles, false, "MCLA",
+                    "Sin particulas (opcion de desarrollo 'noparticles')");
+REXCVAR_DEFINE_BOOL(mcla_no_props, false, "MCLA",
+                    "Sin props de escena (opcion de desarrollo 'noprops')");
+REXCVAR_DEFINE_BOOL(mcla_no_ambient_layer, false, "MCLA",
+                    "Sin capa ambiental (opcion de desarrollo 'noambientlayer')");
 
 // Cierra las tres compuertas de aparición ambiental (tráfico, peatones y coches
 // aparcados). Menos coches y viandantes es menos geometría que dibujar.
@@ -3271,16 +3279,25 @@ static void MclaApplyDebugOptions() {
         {"mcla_fast_vehicle_shadows", "fastVehShadows"},
         {"mcla_no_race_shadows", "noraceshadows"},
         {"mcla_no_fs_blur", "nofsblur"},
+        {"mcla_no_ao", "noao"},
+        {"mcla_no_particles", "noparticles"},
+        {"mcla_no_props", "noprops"},
+        {"mcla_no_ambient_layer", "noambientlayer"},
     };
-    static uint32_t last_written[5] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-    for (size_t i = 0; i < 5; ++i) {
+    static uint32_t last_written[9] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+                                       0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    for (size_t i = 0; i < 9; ++i) {
         const bool on = [&] {
             switch (i) {
                 case 0: return REXCVAR_GET(mcla_no_trees);
                 case 1: return REXCVAR_GET(mcla_no_impostors) || mcla::GetConfig().no_impostors;
                 case 2: return REXCVAR_GET(mcla_fast_vehicle_shadows);
                 case 3: return REXCVAR_GET(mcla_no_race_shadows);
-                default: return REXCVAR_GET(mcla_no_fs_blur);
+                case 4: return REXCVAR_GET(mcla_no_fs_blur);
+                case 5: return REXCVAR_GET(mcla_no_ao);
+                case 6: return REXCVAR_GET(mcla_no_particles);
+                case 7: return REXCVAR_GET(mcla_no_props);
+                default: return REXCVAR_GET(mcla_no_ambient_layer);
             }
         }();
         const uint32_t value = on ? MclaDebugOptionValueOn() : 0u;

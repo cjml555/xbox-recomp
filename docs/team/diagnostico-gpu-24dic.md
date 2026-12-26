@@ -523,3 +523,15 @@ Resolución con sombras apagadas (tráfico ON, densidad 150 %, 3 rondas):
 tick 115 ms. 640x360 daba 1.646 draws y 85 %: bajar un 44 % los píxeles no
 mejora (los draws no deberían cambiar con la resolución; lo que cambia es la
 ruta). Otra vez: el cuello son los draws, no los píxeles.
+
+### Contenido: distancia de dibujo y `noao` (25 dic)
+
+- `draw_distance` 0.5 con sombras OFF (3 rondas, tráfico ON): draws 1.770,
+  reloj 80 %, tick 112 ms — dentro del ruido de las sombras solas (1.646 / 85 % /
+  105 ms). No demuestra nada.
+- `noao` (cvar mcla_no_ao, opción de desarrollo 'noao' @ 0x8288BB64) con sombras
+  OFF, 3 rondas: draws 1.997 (1.965–2.012, muy consistente), reloj 74 %, tick
+  130 ms → sale PEOR que las sombras solas (+21 % de draws). Apagar AO no debería
+  subir los draws: o no hace nada y es la ruta, o algo raro. Queda anotado sin
+  veredicto. Otras tres cvars del mismo mecanismo sin medir: noparticles,
+  noprops, noambientlayer.
