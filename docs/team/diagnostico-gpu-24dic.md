@@ -494,3 +494,15 @@ ambient_traffic=false, densidad 150 %):
 tercera ronda (1.310 draws, 90 % de reloj, 102 ms) apunta a una ruta más
 despejada; aun con esa dispersión el conjunto casi multiplica por 1,6 la
 velocidad de simulación. `noimpostors` ya está en el menú como SIN IMPOSTORES.
+
+Con el tráfico devuelto (denominador común: densidad 150 %, tráfico ON,
+compuertas abiertas, 3 rondas conduciendo):
+
+| | draws/frame | pases/frame | reloj | tick |
+|---|---|---|---|---|
+| base (sombras ON) | 3.333 | 1.432 | 49 % | 205 ms |
+| conjunto (sombras OFF, sin impostores, compuertas cerradas) | 1.796 | 892 | 78 % | 129 ms |
+| conjunto + tráfico ON | 1.926 | 1.009 | 73 % | 138 ms |
+
+El tráfico cuesta ~5 puntos de reloj y ~130 draws sobre el conjunto; la ganancia
+grande (−42 % de draws, 49 % → 73 % de reloj) se mantiene con la ciudad llena.
