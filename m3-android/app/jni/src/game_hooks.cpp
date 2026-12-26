@@ -553,13 +553,13 @@ extern "C" uint64_t g_loop_hits[12] = {};
 
 // Perfil de las llamadas virtuales del bucle loc_822C24E0 (822C1FA8): destino y ns.
 struct MclaIndirectStat { uint32_t target; uint64_t ns; uint32_t count; };
-static MclaIndirectStat g_indirect[32] = {};
+static MclaIndirectStat g_indirect[256] = {};  // reparto agregado por destino
 extern "C" uint64_t MclaNowNs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 extern "C" void MclaNoteIndirect(uint32_t target, uint64_t ns) {
-    for (int i = 0; i < 32; ++i) {
+    for (int i = 0; i < 256; ++i) {
         if (g_indirect[i].count && g_indirect[i].target == target) {
             g_indirect[i].ns += ns; ++g_indirect[i].count; return;
         }
@@ -626,21 +626,38 @@ extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
                 (unsigned long long)g_loop_hits[6], (unsigned long long)g_loop_hits[7],
                 (unsigned long long)g_loop_hits[8]);
         {
-            MclaIndirectStat top[6] = {};
-            for (int i = 0; i < 32; ++i) {
-                for (int k = 0; k < 6; ++k) {
+            MclaIndirectStat top[10] = {};
+            int distinct = 0;
+            uint64_t total_ns = 0, total_calls = 0;
+            for (int i = 0; i < 256; ++i) {
+                if (!g_indirect[i].count) continue;
+                ++distinct;
+                total_ns += g_indirect[i].ns;
+                total_calls += g_indirect[i].count;
+                for (int k = 0; k < 10; ++k) {
                     if (g_indirect[i].ns > top[k].ns) {
-                        for (int m = 5; m > k; --m) top[m] = top[m - 1];
+                        for (int m = 9; m > k; --m) top[m] = top[m - 1];
                         top[k] = g_indirect[i];
                         break;
                     }
                 }
             }
-            SDL_Log("[MCLA_VirtCalls] 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms | 0x%08X %ux %.1fms",
-                    top[0].target, top[0].count, top[0].ns / 1e6, top[1].target, top[1].count, top[1].ns / 1e6,
-                    top[2].target, top[2].count, top[2].ns / 1e6, top[3].target, top[3].count, top[3].ns / 1e6,
-                    top[4].target, top[4].count, top[4].ns / 1e6, top[5].target, top[5].count, top[5].ns / 1e6);
-            for (int i = 0; i < 32; ++i) g_indirect[i] = {};
+            uint64_t shown_ns = 0, shown_calls = 0;
+            for (int k = 0; k < 10; ++k) { shown_ns += top[k].ns; shown_calls += top[k].count; }
+            SDL_Log("[MCLA_VirtCalls] total %.1fms en %llu llamadas, %d destinos",
+                    total_ns / 1e6, (unsigned long long)total_calls, distinct);
+            char buf[700] = {};
+            int off = 0;
+            for (int k = 0; k < 10 && top[k].count; ++k) {
+                off += snprintf(buf + off, sizeof(buf) - off, "%d)0x%08X %.1fms %ux %.1f%% | ", k + 1,
+                                top[k].target, top[k].ns / 1e6, top[k].count,
+                                total_ns ? 100.0 * double(top[k].ns) / double(total_ns) : 0.0);
+            }
+            SDL_Log("[MCLA_VirtCallsTop] %sresto %.1fms %.1f%% (%llu llamadas)", buf,
+                    (total_ns - shown_ns) / 1e6,
+                    total_ns ? 100.0 * double(total_ns - shown_ns) / double(total_ns) : 0.0,
+                    (unsigned long long)(total_calls - shown_calls));
+            for (int i = 0; i < 256; ++i) g_indirect[i] = {};
         }
         for (int i = 0; i < 12; ++i) g_loop_hits[i] = 0;
         SDL_Log("[MCLA_TickSum] tid=%d ticks=%u avg_total=%.1f max_total=%.1f avg_wait=%.1f waits_per_tick=%.1f handle=0x%08X",

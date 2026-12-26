@@ -857,3 +857,18 @@ Suman ~18 ms de los ~38-40 de la ventana: el coste esta repartido entre varias
 llamadas (y el resto entre las demas indirectas/callees/cuerpo). No hay un unico
 destino dominante como antes; para seguir habria que atacar los mayores
 (82327278, 82336128, 82568F10) o mirar el reparto agregado por destino.
+
+## 33. Reparto agregado por destino (MCLA_VirtCalls top-10 + resto) (26 dic)
+
+Tabla de 256 destinos; por ventana de 2 s se imprime total, numero de destinos y
+top-10 con % y resto. Ejemplo (llamadas = 1311, 25 destinos, 91.8 ms):
+
+1) 822AA040 34.8 ms 37.9% | 2) 82335AA8 34.2 ms 37.2% | 3) 82327278 5.7 ms 6.3% |
+4) 82336128 3.1 3.3% | 5) 82568F10 2.7 2.9% | 6) 82330378 2.0 2.1% |
+7) 8232EA78 1.7 1.8% | 8) 825666A0 1.6 1.7% | 9) 823663D0 1.5 1.7% |
+10) 825689D0 1.3 1.4% | resto 3.4 ms 3.7% (570 llamadas)
+
+**Hay anidamiento**: 822AA040 (37.9%) contiene a 82335AA8 (37.2%) — la misma
+llamada medida dos veces. Descontado: de los ~34 ms de 82335AA8, ~24 ms estan en
+sus indirectas (maximo 82327278 con 6.3%) y ~10 ms en su cuerpo/callees directos.
+Ningun destino supera ya el 6%: el update esta repartido entre ~10 funciones.
