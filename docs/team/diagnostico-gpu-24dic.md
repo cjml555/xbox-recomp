@@ -896,3 +896,18 @@ construye un objeto en pila (821C8FE0), comprueba r31+11364>0, llama a 8246C960
 
 Conclusion: los ~7 ms de 823C9360 son una espera de semaforo contra otro hilo,
 no CPU. No es atacable como el resto; el update real es lo ya cartografiado.
+
+## 36. 822C52C8 -> 822C7870 / 822D3C20 / 822CB350 (26 dic)
+
+822C52C8: 75 lineas, 2 indirectas, 0 callees; calls=136-161, avg 5,4-5,8 ms
+(~790 ms por ventana de 2 s). Sus dos indirectas van a (VirtCalls):
+
+822C7870 60-72x 444 ms | 822D3C20 20-24x 274-350 ms | 822CB350 20-24x 72-77 ms
+
+Envuelta la terna y sus callees (TickProf, por llamada):
+- 822C7870 72x avg 5,8 ms (cuerpo propio; callees: 82476238 48x 0,8,
+  825883C0/82588428 0,0, 822E9B38 0,0)
+- 822D3C20 24x avg 12,4 ms -> TODO en 826D75D8 (24x avg 12,4 ms, anidado)
+- 822CB350 24x avg 3,6 ms -> 822A43C8 24x 3,2 ms (anidado), 8270AE38 0,3
+
+Siguiente: 826D75D8 (12,4 ms por llamada, el mayor ahora) y 822C7870 (cuerpo).
