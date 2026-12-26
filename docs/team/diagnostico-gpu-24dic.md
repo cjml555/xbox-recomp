@@ -439,3 +439,20 @@ Protocolo v5 (`scratch/run_variant5.sh`), tres rondas por variante, mediana de l
 La densidad ambiental (150 %) es lo que hace aparecer coches: al 100 % de fábrica la ciudad se ve
 vacía. Ver el arreglo de la densidad en el commit del 25 dic (el segfault del generador de peatones
 era la densidad componiéndose a infinito, no el port).
+
+## 15. Opciones de desarrollo: noimpostors sí (−5 % de draws) (25 dic)
+
+Portado el mecanismo de opciones de desarrollo del juego (tabla de 541 nodos de
+LAReComp; el puntero a "1" se escribe en el byte muerto de las stubs). Se aplican
+tras Runtime::Setup — las de carga se leen ahí, no en el tick.
+
+Medido conduciendo (densidad 150 %, sombras ON, 3 rondas):
+
+| | draws/frame | pases/frame | reloj | tick |
+|---|---|---|---|---|
+| base | 3.333 | 1.432 | 49 % | 205 ms |
+| noimpostors | 3.166 (−5,0 %) | 1.378 (−3,8 %) | 48 % | 211 ms |
+
+Las tres rondas con la opción (3.160–3.176) quedan por debajo de la más baja de
+la base (3.273): es real, aunque pequeño. `notrees` dio −5 % con una sola ronda
+y la palmera sigue en pantalla: no se ha demostrado.
