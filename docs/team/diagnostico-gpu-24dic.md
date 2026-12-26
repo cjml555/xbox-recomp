@@ -465,3 +465,17 @@ arranque da fastVehShadows=1).
 `nofsblur`, 3 rondas conduciendo: draws 3.295 (−1,1 %), pases 1.424 (−0,5 %),
 reloj 48 %, tick 214 ms — rondas 3.256–3.374, dentro de la base (3.273–3.575).
 Sin efecto demostrable (la opción sí se aplica: nofsblur=1 en el arranque).
+
+Cierre de las opciones de desarrollo, tres rondas conduciendo por caso (base:
+draws 3.333, pases 1.432, reloj 49 %):
+
+| opción | draws (mediana) | pases | reloj | veredicto |
+|---|---|---|---|---|
+| noimpostors | 3.166 (−5,0 %) | 1.378 (−3,8 %) | 48 % | real, pequeño |
+| noraceshadows | 3.204 (−3,9 %) | 1.397 | 49 % | ambiguo (rondas 2.751–3.448) |
+| fastVehShadows | 3.283 (−1,5 %) | 1.450 | 49 % | nada |
+| nofsblur | 3.295 (−1,1 %) | 1.424 | 48 % | nada |
+| notrees | 3.323 (−0,3 %) | 1.430 | 49 % | nada (la palmera sigue en pantalla) |
+
+`notrees` con una sola ronda había dado −5,2 %; con tres queda en −0,3 %: era
+casualidad. Solo `noimpostors` se sostiene fuera de la dispersión de la base.
