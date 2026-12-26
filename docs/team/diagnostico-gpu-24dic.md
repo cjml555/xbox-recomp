@@ -695,3 +695,18 @@ banco solo es comparable con la misma escena; la pausa (u otro estado) cambia
 los draws ±25 %. Antes de cada comparación del banco, mirar la captura.
 
 Instrumentación añadida: handle en la línea TickSum (game_hooks.cpp, APK).
+
+## 23. Con la subida sin copia el cuello pasa a ser el memcpy (26 dic)
+
+Tras host_writes (banco, sombras OFF): draw cpu 680–750 ms/s en el hilo de
+comandos para un tick de 78 ms → el cuello es ya la CPU.
+`GPU request cpu`: merge 3, alloc 2, lock+scan 129–141, **upload 383–427 ms/s**
+(de eso **memcpy 376–420**, barrera 5) copiando **351–645 MB/s**.
+
+La memoria es coherente (`coherente=1`), así que no hay volcados extra: el coste
+es copiar decenas de MB por frame de páginas de memoria compartida que el guest
+ha vuelto a escribir (invalida → se re-sube). Siguiente ataque: bajar el volumen
+del memcpy (¿qué páginas se re-suben y por qué).
+
+Instrumentación: `g_sm_phase_us[4..5]` y `g_sm_hw_bytes` en
+vulkan/shared_memory.cpp; línea "GPU request cpu ... (memcpy, barrera; MB/s)".
