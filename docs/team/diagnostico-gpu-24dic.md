@@ -968,3 +968,11 @@ su: /proc/<pid>/maps). Traducidos con nm -D (base 7a14af7000, off 58000):
 O sea: a nivel de instruccion el CPU esta en syscalls (espera: sched_yield /
 nanosleep / futex) y en mprotect (cambios de proteccion de paginas de memoria
 compartida), no en el cuerpo de funciones recompiladas.
+
+## 41. mprotect: granularidad de peticion no ayuda (26 dic)
+
+`shared_memory_request_granularity_log2=14` (bloques de 16 KB) con la
+invalidacion fina: invalidaciones 1321/s (suben de 846), subidas 636/s de 8,7 KB,
+lock+scan 271 ms/s, tick 53 ms (peor que 46-49), reloj 99 %. Sin ganancia: subir
+la granularidad tambien sube los fallos. El coste de mprotect queda donde
+esta (cambios de proteccion por fallo de pagina), no se arregla por cvar.
