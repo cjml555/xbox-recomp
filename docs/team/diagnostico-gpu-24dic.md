@@ -1471,3 +1471,33 @@ por ventana (44 %); `writes+upd` 45,4 → **38,9 ms/s**; `bindings` 80 → 76;
 `draw cpu` 452 → 425 ms/s; ticks 23 (igual). Captura sin artefactos.
 El resto de la fase: consts 15,8 (uniform buffers), imginfo 6,9, sysconst 5,8,
 bind 3,2.
+
+## 74. Cache multi-entrada de descriptor sets: sin ganancia, revertida (deep22)
+
+Prueba: cache de 8 entradas por escenario (vertex/pixel) con el contenido de
+cada set escrito en el frame; si el contenido coincide con cualquier entrada se
+reutiliza su set (y se re-enlaza si hace falta). Medido: reuso 44 → 50 %
+(9.657 de 19.457), escrituras 11.925 → 9.800, pero `writes+upd` 38,9 → 41,5 y
+`bindings` 76 → 79 ms/s (draw cpu 425 en ambos). Las texturas cambian casi en
+cada draw: +6 puntos de reuso no compensan el coste de la comparacion y de las
+asignaciones en cada escritura. **Revertido** (se conserva la reutilizacion
+simple de 1 set de la seccion 73).
+
+## 75. Ruta de upload: validez en bloque (un solo candado) — sin ganancia, revertida (deep23)
+
+Cambio probado: `MakeRangesValidForUpload` en `SharedMemory` marca todos los
+rangos subidos como validos y no-GPU-written bajo **una** adquisicion del
+candado global, antes de los memcpy (antes: `MakeRangeValid` con candado por
+rango). Medido deep23 (54-55 C) vs deep21 (56 C): fase `memcpy` 8 → 9 ms/s
+(ruido), espera del candado 23,9 → 27,6 ms/s (680 vs 876 adquisiciones),
+protect 77 → 101 ms/s (699 vs 876 Protect, 145 vs 88 us cada uno: dispersion del
+mprotect), upload 114 → 140, draw cpu 425 → 462. El candado por rango no era el
+coste: el memcpy real son ~2 us por pagina de 4 KB y lo que queda en upload es
+el mprotect de EPMC. **Revertido**; estado del telefono = build de deep21
+(SDK 3a951ef).
+
+Resumen de la ruta de upload (banco): request cpu ~155-180 ms/s = lock+scan
+~40 (espera ~25) + upload ~115-140, y el upload es **EPMC ~77-101 (un mprotect
+por subida, 88-145 us) + memcpy 8-9 + submit 1**; ~700-880 subidas/s de 1
+pagina. Sin cambiar la semantica de vigilancia (mprotect al subir + fault al
+escribir el guest), no queda palanca barata ahi.
