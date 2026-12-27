@@ -1856,6 +1856,11 @@ void MenuSystem::RenderPadSettings() {
     ImGui::SliderFloat("Cruceta D-pad", &cfg.pad.dpad_scale, 0.6f, 1.8f, "%.2fx");
 
     ImGui::Separator();
+    ImGui::TextUnformatted("Pedales de carreras (GAS/BRK analógicos)");
+    ImGui::Checkbox("Pedales verticales analógicos", &cfg.pad.racing_pedals);
+    ImGui::SliderFloat("Pedales", &cfg.pad.pedal_scale, 0.6f, 1.8f, "%.2fx");
+
+    ImGui::Separator();
     ImGui::TextUnformatted("Ubicación (desplazamiento en píxeles)");
     ImGui::SliderFloat("Botones X", &cfg.pad.face_x, -500.0f, 500.0f, "%.0f px");
     ImGui::SliderFloat("Botones Y", &cfg.pad.face_y, -500.0f, 500.0f, "%.0f px");
@@ -1865,6 +1870,10 @@ void MenuSystem::RenderPadSettings() {
     ImGui::SliderFloat("Stick der. Y", &cfg.pad.stick_right_y, -500.0f, 500.0f, "%.0f px");
     ImGui::SliderFloat("D-pad X", &cfg.pad.dpad_x, -500.0f, 500.0f, "%.0f px");
     ImGui::SliderFloat("D-pad Y", &cfg.pad.dpad_y, -500.0f, 500.0f, "%.0f px");
+    if (cfg.pad.racing_pedals) {
+        ImGui::SliderFloat("Pedales X", &cfg.pad.pedal_x, -500.0f, 500.0f, "%.0f px");
+        ImGui::SliderFloat("Pedales Y", &cfg.pad.pedal_y, -500.0f, 500.0f, "%.0f px");
+    }
 
     ImGui::Separator();
     if (ImGui::Button("Restablecer mando")) {
@@ -2080,6 +2089,49 @@ void MenuSystem::RenderVirtualGamepad() {
         text(label, c.x, c.y, 23.0f * k, col_text);
     };
 
+    // Racing pedal: a tall vertical analog pedal (GAS/BRK) with a live pressure
+    // fill rising from the bottom (0%) to the top (100%), a percentage pill
+    // above it, and a colour-coded accent (green = gas, red = brake).
+    auto racing_pedal = [&](VirtualPadLayout::Point c, float w, float h,
+                            const char* role,
+                            float fill, ImU32 accent) {
+        ImVec2 a(c.x - w * 0.5f, c.y - h * 0.5f), b(c.x + w * 0.5f, c.y + h * 0.5f);
+        const float corner = w * 0.22f;
+        // Metallic housing.
+        dl->AddRectFilled(ImVec2(a.x + 3 * k, a.y + 4 * k), ImVec2(b.x + 3 * k, b.y + 4 * k), col_shadow, corner * k);
+        dl->AddRectFilled(a, b, col_dark, corner * k);
+        // Live vertical fill: 0% at the bottom, 100% at the top.
+        if (fill > 0.01f) {
+            const float pad = std::max(4.0f, 5.0f * k);
+            const float inner_top = a.y + pad;
+            const float inner_bottom = b.y - pad;
+            const float fill_top = inner_bottom - (inner_bottom - inner_top) * fill;
+            ImU32 fill_col = IM_COL32((accent >> 16) & 255, (accent >> 8) & 255, accent & 255, 215);
+            dl->AddRectFilled(ImVec2(a.x + pad, fill_top), ImVec2(b.x - pad, inner_bottom), fill_col, corner * 0.8f * k);
+        }
+        // Brushed grip treads.
+        const int treads = 5;
+        for (int t = 1; t <= treads; ++t) {
+            const float ty = a.y + h * (float(t) / float(treads + 1));
+            dl->AddLine(ImVec2(c.x - w * 0.32f, ty), ImVec2(c.x + w * 0.32f, ty),
+                        IM_COL32(148, 163, 184, 90), 2.0f * k);
+        }
+        // Rim.
+        dl->AddRect(a, b, fill > 0.01f ? accent : col_ring, corner * k, 0, 2.0f * k);
+        // Percentage pill above the pedal.
+        const float pill_h = 22.0f * k;
+        const float pill_top = a.y - pill_h - 6.0f * k;
+        char pct[8];
+        snprintf(pct, sizeof(pct), "%d%%", (int)(fill * 100.0f + 0.5f));
+        dl->AddRectFilled(ImVec2(c.x - w * 0.46f, pill_top), ImVec2(c.x + w * 0.46f, pill_top + pill_h),
+                          fill > 0.01f ? IM_COL32(7, 13, 20, 235) : IM_COL32(7, 13, 20, 180), pill_h * 0.5f * k);
+        dl->AddRect(ImVec2(c.x - w * 0.46f, pill_top), ImVec2(c.x + w * 0.46f, pill_top + pill_h),
+                    fill > 0.01f ? accent : col_ring, pill_h * 0.5f * k, 0, 1.5f * k);
+        text(pct, c.x, pill_top + pill_h * 0.5f, 22.0f * k, fill > 0.01f ? col_text : col_dim);
+        // Role label near the bottom.
+        text(role, c.x, b.y - 16.0f * k, 24.0f * k, fill > 0.01f ? col_text : col_dim);
+    };
+
     // D-pad arm: same centre/radius the hit-test uses.
     auto dpad_arm = [&](float x, float y, float w, float h, const char* glyph, bool pressed) {
         ImVec2 a(x - w * 0.5f, y - h * 0.5f), b(x + w * 0.5f, y + h * 0.5f);
@@ -2109,9 +2161,18 @@ void MenuSystem::RenderVirtualGamepad() {
     dl->AddCircleFilled(P(L.dpad), L.dpad_r * 3.0f, IM_COL32(0, 0, 0, 45), 40);
     dl->AddCircleFilled(P(L.face), L.face_r * 3.4f, IM_COL32(0, 0, 0, 45), 40);
 
-    // Triggers / bumpers.
-    trigger(L.lt, L.trigger_w, L.trigger_h, "LT", state.left_trigger, state.left_trigger > 0.5f);
-    trigger(L.rt, L.trigger_w, L.trigger_h, "RT", state.right_trigger, state.right_trigger > 0.5f);
+    // Triggers / bumpers. In racing mode LT/RT are tall vertical pedals on the
+    // right (BRK left of GAS) with a live pressure gauge; otherwise they are
+    // the classic horizontal top bars.
+    if (L.racing_pedals) {
+        racing_pedal(L.lt, L.pedal_w, L.pedal_h, "BRK",
+                     state.left_trigger, IM_COL32(244, 63, 94, 255));
+        racing_pedal(L.rt, L.pedal_w, L.pedal_h, "GAS",
+                     state.right_trigger, IM_COL32(34, 197, 94, 255));
+    } else {
+        trigger(L.lt, L.trigger_w, L.trigger_h, "LT", state.left_trigger, state.left_trigger > 0.5f);
+        trigger(L.rt, L.trigger_w, L.trigger_h, "RT", state.right_trigger, state.right_trigger > 0.5f);
+    }
     small_button(L.lb, L.bumper_w, L.bumper_h, "LB", state.lb);
     small_button(L.rb, L.bumper_w, L.bumper_h, "RB", state.rb);
 

@@ -24,6 +24,13 @@ struct VirtualPadConfig {
     float stick_left_x = 0.0f, stick_left_y = 0.0f;
     float stick_right_x = 0.0f, stick_right_y = 0.0f;
     float dpad_x = 0.0f, dpad_y = 0.0f;
+
+    // Racing pedals: vertical analog GAS (RT) / BRK (LT) with a live pressure
+    // gauge, like the mcla-recomp-rv touch HUD. The classic horizontal top
+    // trigger bars remain available by turning this off.
+    bool racing_pedals = true;
+    float pedal_scale = 1.0f;
+    float pedal_x = 0.0f, pedal_y = 0.0f;
 };
 
 enum class RendererType : uint8_t {

@@ -88,6 +88,11 @@ struct VirtualPadLayout {
     float guide_r = 34.0f;
     float vm_w = 84.0f, vm_h = 44.0f;
 
+    // Racing pedals: vertical analog GAS (RT) / BRK (LT) on the right side.
+    bool racing_pedals = false;
+    float pedal_w = 100.0f, pedal_h = 300.0f;   // full pedal box
+    float pedal_hit_pad = 1.15f;                // hit-test inflation
+
     // Build for a given surface size, scaled from the 2400x1080 design and
     // with the user's live size/position overrides applied.
     static VirtualPadLayout Make(int width, int height, const VirtualPadConfig& cfg);

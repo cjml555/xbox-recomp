@@ -654,6 +654,14 @@ bool GamepadManager::SetZoneButtonLocked(VirtualZone z, bool on) {
             (m_zone_pressed[static_cast<size_t>(VirtualZone::DPadLeft)] ? 1 : 0);
         return true;
     }
+    // Racing pedals are analog: the pressure is recomputed every frame from the
+    // touch Y by UpdateVirtualState(). Keep the latch bookkeeping (so the
+    // release logic still works) but do not force a binary 1.0 here — that
+    // would flash full throttle for one frame before the analog value lands.
+    if (GetConfig().pad.racing_pedals &&
+        (z == VirtualZone::LT || z == VirtualZone::RT)) {
+        return true;
+    }
     return SetZoneButton(m_current_state, z, on);
 }
 
@@ -765,23 +773,47 @@ VirtualPadLayout VirtualPadLayout::Make(int width, int height, const VirtualPadC
     L.vm_w = 84.0f * k;         L.vm_h = 44.0f * k;
 
     const float top = 26.0f * k;
-    L.lt = {w * 0.14f, top + L.trigger_h * 0.5f};
-    L.rt = {w * 0.86f, top + L.trigger_h * 0.5f};
-    L.lb = {w * 0.14f, top + L.trigger_h + 12.0f * k + L.bumper_h * 0.5f};
-    L.rb = {w * 0.86f, L.lb.y};
-    L.guide = {w * 0.5f, L.lb.y + L.bumper_h * 0.5f + 16.0f * k + L.guide_r};
-    L.view = {L.guide.x - 112.0f * k, L.guide.y};
-    L.menu = {L.guide.x + 112.0f * k, L.guide.y};
+    const auto off = [](float v) { return std::clamp(v, -600.0f, 600.0f); };
+    L.racing_pedals = cfg.racing_pedals;
+    L.pedal_w = 100.0f * k * scale(cfg.pedal_scale);
+    L.pedal_h = 300.0f * k * scale(cfg.pedal_scale);
 
-    // Asymmetric Xbox layout: stick top-left, D-pad below it; face buttons
-    // high on the right, right stick low on the right so they never overlap.
-    L.left_stick  = {w * 0.18f, h * 0.62f};
-    L.right_stick = {w * 0.80f, h * 0.72f};
-    L.face        = {w * 0.90f, h * 0.52f};
-    L.dpad        = {w * 0.18f, L.left_stick.y + L.stick_r + 100.0f * k};
+    if (L.racing_pedals) {
+        // Racing layout (mcla-recomp-rv style): vertical analog pedals at the
+        // bottom-right (BRK left, GAS far right, like a real pedal box). The
+        // right stick and face cluster move up/left so nothing overlaps them.
+        L.lt = {w * 0.845f, h * 0.76f};   // BRK
+        L.rt = {w * 0.935f, h * 0.73f};   // GAS — furthest right, most reachable
+        L.lb = {w * 0.14f, top + L.trigger_h + 12.0f * k + L.bumper_h * 0.5f};
+        L.rb = {w * 0.86f, L.lb.y};
+        L.guide = {w * 0.5f, L.lb.y + L.bumper_h * 0.5f + 16.0f * k + L.guide_r};
+        L.view = {L.guide.x - 112.0f * k, L.guide.y};
+        L.menu = {L.guide.x + 112.0f * k, L.guide.y};
+        L.left_stick  = {w * 0.18f, h * 0.62f};
+        L.right_stick = {w * 0.62f, h * 0.70f};
+        L.face        = {w * 0.80f, h * 0.38f};
+        L.dpad        = {w * 0.18f, L.left_stick.y + L.stick_r + 100.0f * k};
+        // User pedal offsets move the whole pedal box together.
+        L.lt.x += off(cfg.pedal_x);  L.lt.y += off(cfg.pedal_y);
+        L.rt.x += off(cfg.pedal_x);  L.rt.y += off(cfg.pedal_y);
+    } else {
+        L.lt = {w * 0.14f, top + L.trigger_h * 0.5f};
+        L.rt = {w * 0.86f, top + L.trigger_h * 0.5f};
+        L.lb = {w * 0.14f, top + L.trigger_h + 12.0f * k + L.bumper_h * 0.5f};
+        L.rb = {w * 0.86f, L.lb.y};
+        L.guide = {w * 0.5f, L.lb.y + L.bumper_h * 0.5f + 16.0f * k + L.guide_r};
+        L.view = {L.guide.x - 112.0f * k, L.guide.y};
+        L.menu = {L.guide.x + 112.0f * k, L.guide.y};
+
+        // Asymmetric Xbox layout: stick top-left, D-pad below it; face buttons
+        // high on the right, right stick low on the right so they never overlap.
+        L.left_stick  = {w * 0.18f, h * 0.62f};
+        L.right_stick = {w * 0.80f, h * 0.72f};
+        L.face        = {w * 0.90f, h * 0.52f};
+        L.dpad        = {w * 0.18f, L.left_stick.y + L.stick_r + 100.0f * k};
+    }
 
     // User offsets are applied last and equally to drawing and hit-testing.
-    const auto off = [](float v) { return std::clamp(v, -600.0f, 600.0f); };
     L.left_stick.x  += off(cfg.stick_left_x);  L.left_stick.y  += off(cfg.stick_left_y);
     L.right_stick.x += off(cfg.stick_right_x); L.right_stick.y += off(cfg.stick_right_y);
     L.face.x += off(cfg.face_x);               L.face.y += off(cfg.face_y);
@@ -838,8 +870,17 @@ VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
     if (in_circ(sx, sy, L.right_stick, L.stick_hit_r)) return VirtualZone::RightStick;
 
     // Triggers and bumpers are rectangles: hit-test the actual drawn shape.
-    if (in_rect(sx, sy, L.lt, L.trigger_w, L.trigger_h)) return VirtualZone::LT;
-    if (in_rect(sx, sy, L.rt, L.trigger_w, L.trigger_h)) return VirtualZone::RT;
+    // In racing mode the LT/RT are tall vertical pedals on the right, so use
+    // their (inflated) pedal box instead of the classic top trigger bars.
+    if (L.racing_pedals) {
+        const float pw = L.pedal_w * L.pedal_hit_pad;
+        const float ph = L.pedal_h * L.pedal_hit_pad;
+        if (in_rect(sx, sy, L.lt, pw, ph)) return VirtualZone::LT;
+        if (in_rect(sx, sy, L.rt, pw, ph)) return VirtualZone::RT;
+    } else {
+        if (in_rect(sx, sy, L.lt, L.trigger_w, L.trigger_h)) return VirtualZone::LT;
+        if (in_rect(sx, sy, L.rt, L.trigger_w, L.trigger_h)) return VirtualZone::RT;
+    }
     if (in_rect(sx, sy, L.lb, L.bumper_w, L.bumper_h)) return VirtualZone::LB;
     if (in_rect(sx, sy, L.rb, L.bumper_w, L.bumper_h)) return VirtualZone::RB;
 
@@ -964,8 +1005,37 @@ void GamepadManager::UpdateVirtualState() {
         case VirtualZone::Y:       m_current_state.y = true;  break;
         case VirtualZone::LB:      m_current_state.lb = true; break;
         case VirtualZone::RB:      m_current_state.rb = true; break;
-        case VirtualZone::LT:      m_current_state.left_trigger  = 1.0f; break;
-        case VirtualZone::RT:      m_current_state.right_trigger = 1.0f; break;
+        case VirtualZone::LT: {
+            if (L.racing_pedals) {
+                // Vertical analog pedal: pressure from the touch's Y position
+                // inside the pedal box (higher on the pedal = stronger). This is
+                // how a real throttle/brake feels, instead of a binary on/off.
+                const float top = L.lt.y - L.pedal_h * 0.5f;
+                const float bottom = L.lt.y + L.pedal_h * 0.5f;
+                const float span = std::max(1.0f, bottom - top);
+                float p = (bottom - ty) / span;  // 1.0 at top, 0.0 at bottom
+                p = std::clamp(p, 0.0f, 1.0f);
+                if (p < 0.02f) p = 0.0f;         // dead zone at the very bottom
+                m_current_state.left_trigger = std::max(m_current_state.left_trigger, p);
+            } else {
+                m_current_state.left_trigger = 1.0f;
+            }
+            break;
+        }
+        case VirtualZone::RT: {
+            if (L.racing_pedals) {
+                const float top = L.rt.y - L.pedal_h * 0.5f;
+                const float bottom = L.rt.y + L.pedal_h * 0.5f;
+                const float span = std::max(1.0f, bottom - top);
+                float p = (bottom - ty) / span;
+                p = std::clamp(p, 0.0f, 1.0f);
+                if (p < 0.02f) p = 0.0f;
+                m_current_state.right_trigger = std::max(m_current_state.right_trigger, p);
+            } else {
+                m_current_state.right_trigger = 1.0f;
+            }
+            break;
+        }
         case VirtualZone::Guide:   m_current_state.guide = true; break;
         case VirtualZone::View:    m_current_state.back = true; break;
         case VirtualZone::Menu:    m_current_state.start = true; break;
