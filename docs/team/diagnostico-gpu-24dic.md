@@ -1037,3 +1037,92 @@ r4: tick 50, ticks/2s 23, reloj 100 %, pases 126, draws 1721
 r5: tick 48, ticks/2s 24, reloj 100 %, pases 119, draws 1600
 r6: tick 45, ticks/2s 24, reloj 100 %, pases 129, draws 1436
 MEDIANA: tick 48 ms, 24 ticks/2 s, reloj 100 %, 126 pases, 1.600 draws.
+
+
+## 51. El «barrera» de la subida es casi todo EPMC (mprotect), no la barrera (26 dic)
+
+Split añadido a `UploadRanges` (banco, sombras OFF, 640x360, telefono a 52-54 C):
+
+- `GPU sm upload split (ms/s): epmc 98, barrera 99, submit 1, memcpy 4`
+- ventana siguiente: `epmc 65, barrera 66, submit 0, memcpy 5`
+
+O sea: de los 66-99 ms/s que costaba la subida, ~98 % es
+`memory().EnablePhysicalMemoryAccessCallbacks(...)` (los 3 heaps: candado global,
+barrido de paginas y `mprotect` para volver a vigilar lo subido);
+`PushBufferMemoryBarrier` + `SubmitBarriers` cuesta 0-1 ms/s. El coste real por
+subida (~730/s) es ~90-135 us de re-vigilancia, no de barrera.
+
+## 52. El candado global: ~31.000 adquisiciones/s y 70-140 ms/s de espera (26 dic)
+
+Contador `GPU sm lock` (en RequestRanges, alrededor de `Acquire()`): el hilo de
+comandos toma el `global_critical_region_` 30.000-34.000 veces/s (unos 2.600 por
+frame a 12 fps). Espera media 2-6 us por adquisicion; total **70-165 ms/s**
+(17-30 % del `draw cpu` de 413-560 ms/s). El barrido real bajo el candado
+(scan = lock+scan - wait) es ~30-45 ms/s: lo que pesa es la espera.
+
+Probado portar el giro de PS5 (`AcquireGlobalLockSpinning`) a Android: 512
+intentos de `try_lock` con 4 YIELD de ARM64 antes de dormir. Resultado en banco
+(2 rondas consecutivas, telefono a 52-55 C): espera igual (mediana ~140 ms/s en
+ambos, media 4.3-4.5 us), draw cpu 559 -> 548 ms/s (ruido), tick 42 -> 38 ms y
+fps 10.5 -> 10.75 (+2.4 %, dentro de la dispersion). **Sin ganancia medible: se
+revierte** (mutex.h vuelve al unique_lock normal). Lectura: la espera no es
+latencia de despertar, es tiempo real que otro hilo (principal, VFS, audio...)
+tiene el mismo recursive_mutex global; girar no adelanta al que lo sujeta.
+
+## 53. La cadena del update: 822C7870 -> 8258D1A0 -> 8258E4D0 -> 8258D9F0 (26 dic)
+
+Con la virtual de `822C7870` (bctrl a vtable+4 sobre *(obj+20)) instrumentada:
+
+- `822C7870` (5,0 ms por llamada, 2-3 por frame) se va casi entero en su
+  virtual: destino **0x8258D1A0** (6,4-7,6 ms/llamada, ~2/frame; 306-382 ms por
+  ventana de 2 s). Las llamadas restantes de `822C7870` (la rama del else) son
+  pequenas.
+- `8258D1A0` (100 lineas): virtual vtable+12 -> **0x8258E4D0** (6,1 ms); el
+  vtable+16 -> 0x82741810 (0,34 ms); callees directos 8258B388 / 8258A788 /
+  8258D0E8 = 0,0 ms.
+- `8258E4D0` (38 lineas) -> **0x8258D9F0** (1381 lineas, 9 indirectas, 11
+  callees, 94 gotos) 6,0 ms/call; 82588278 y 82588220 = 0,0 ms.
+- Envoltorios y 9 indirectas de 8258D9F0 instrumentadas para la siguiente ronda
+  (`deep2`).
+
+## 54. Release: es viable tal cual, pero falta firma (26 dic)
+
+- `./gradlew assembleRelease` -> **BUILD SUCCESSFUL en 3m13s**. Sale
+  `m3-android/app/build/outputs/apk/release/app-release-unsigned.apk` (37,4 MB;
+  `libmcla_main.so` 34,9 MB, `librexruntime.so` 10,3, `librexgpu-xenos.so` 4,9,
+  `libc++_shared.so` 1,3; solo arm64-v8a). Mismo `-O2` que el debug (AGP usa
+  RelWithDebInfo + `-DNDEBUG`).
+- **No hay `signingConfig` ni keystore en el repo** -> el APK sale *unsigned*
+  (`apksigner verify`: DOES NOT VERIFY, falta META-INF/MANIFEST.MF): no se puede
+  instalar ni publicar asi. Para un release honesto: crear keystore fuera del
+  repo, leer ruta y claves de entorno/`~/.secrets` en `build.gradle.kts`, subir
+  `versionCode`/`versionName` (hoy 1 / 1.0.0).
+- No hay workflows de CI (`.github/workflows` no existe): el release se hace a
+  mano con `gh release create` subiendo el APK.
+- Legal: el APK no lleva datos del juego; el usuario copia XEX + RPFs (README
+  §Como jugar). Repartir el APK pelado no reparte obra derivada del juego.
+- Pendiente antes de publicar: firmar, probar en el telefono el APK de release
+  (smoke test: arranca/entra al mundo), etiqueta y notas.
+
+## 55. 8258D9F0: 4,0 ms en 8258D5F0 y 2,5 ms en la virtual 825BFD20 (26 dic, deep2)
+
+Banco, sombras OFF, 640x360, telefono a 51,9-52,9 C: tick 27,7-31,4 ms,
+24-25 ticks/2 s (12-12,5 fps) — la mejor marca del banco hasta ahora (antes
+32-41 ms con el telefono a 52-59 C).
+
+`8258D9F0` (7,2 ms/llamada, 49 llamadas por ventana = ~2/frame, ~350 ms/2 s):
+
+- `8258D5F0` **4,0 ms** (49x) y `8258B210` 0,6 ms (49x); `8244D150` 5.363x 0,0 ms;
+  `82587E60`/`8258D388`/`8256CC60`/`8261E890`/`8261E810`/`825D80E0` 0,0 ms.
+  `8258D3F8` y `825D9B60`: **nunca llamadas** en la ventana.
+- Su virtual de 9 sitios: aparece **0x825BFD20** (531 lineas, 0 indirectas,
+  29 gotos) 50x, 124 ms/2 s (~2,5 ms/llamada). El resto de sitios, nada.
+- `8258D5F0` (88 lineas) llama siempre a `821C4338` (r3 = objeto global,
+  r4 = tabla, r5 = 1) y luego recorre un contador global sacando elementos: si
+  el campo +4 vale 1 llama a `8258D3F8`. Esa rama no se tomo en la corrida
+  (por eso 8258D3F8 no tiene linea), asi que los 4,0 ms de 8258D5F0 estan en
+  **821C4338** (170 lineas; llama a 8244EDF8 x2 y 821C4278).
+- Callees de `825BFD20`: 821C8F70 x3, 821C8F08 x2, 82130528 x2, sub_82130000 x2,
+  8261E890, 8261E810, 825BF438, 825BF040, 8256F958, 8256CCB0, 8244D150,
+  82203388, 821C4B00.
+- Instrumentados unos y otros para la ronda `deep3`.
