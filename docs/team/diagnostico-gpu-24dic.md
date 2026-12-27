@@ -977,6 +977,20 @@ lock+scan 271 ms/s, tick 53 ms (peor que 46-49), reloj 99 %. Sin ganancia: subir
 la granularidad tambien sube los fallos. El coste de mprotect queda donde
 esta (cambios de proteccion por fallo de pagina), no se arregla por cvar.
 
+## 42. Coalescencia de mprotect: un solo EPMC por tramo subido (26 dic)
+
+En `host_writes` se llamaba a `MakeRangeValid` (y su
+`EnablePhysicalMemoryAccessCallbacks` -> mprotect) por cada rango subido
+(~836 Protect/s de ~110 us). Ahora el camino `host_writes` de
+`UploadRanges` (`vulkan/shared_memory.cpp`) llama a
+`MakeRangeValid(range_start, range_length, false, false)` (marca valida SIN
+vigilar), acumula `touched_start`/`touched_end` en el bucle de memcpy y tras
+el bucle hace UN `EnablePhysicalMemoryAccessCallbacks(touched_start,
+touched_end - touched_start, true, false)`. Commit del SDK `9f4dd69`.
+
+Banco (sombras OFF, 640x360): tick 46-49 -> **37 ms**, 22 ticks/2 s (frame
+105 -> 91 ms), reloj 100 %. Con MaybeYield despues, 35 ms.
+
 ## 43. WaitMultiple sin yield activo: sin cambio medible (26 dic)
 
 En threading_posix.cpp el bucle de espera multiple hacia yield+continue cuando
