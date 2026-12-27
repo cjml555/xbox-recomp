@@ -1015,3 +1015,10 @@ AllocFixed(protect) -> Protect(RW) -> Zero -> Protect(protect). Ahora AllocFixed
 nace RW cuando hay que zeroar y solo queda el Protect final: un mprotect menos
 por commit. Banco: tick 40 ms (vs 35; telefono a 59 C), 21 ticks/2 s, reloj
 1002. MCLA_PC AllocFixed+0x4748cc 2.0%. Sin ganancia medible.
+
+## 48. ShadowSet con fast-path y buffer reutilizado (26 dic)
+
+Revertido el cambio de NtAllocateVirtualMemory (sin ganancia). ShadowSet/Remove
+reconstruian un vector nuevo con malloc en cada llamada: ahora fast-path si el
+rango ya esta cubierto con la misma proteccion y vector estatico reutilizado.
+Banco: tick 40 ms, 21 ticks/2 s, reloj 998; MCLA_PC sin cambio apreciable.
