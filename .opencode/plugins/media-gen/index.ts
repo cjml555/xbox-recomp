@@ -1,5 +1,8 @@
 import { Plugin } from "@opencode/plugin"
 import { Schema } from "effect"
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 export default Plugin.define({
   id: "media-gen",
@@ -241,6 +244,25 @@ async function getApiKey(ctx: any): Promise<string> {
     // Ignore errors
   }
 
-  // Fallback to known key (same as stored in ~/.secrets/freellmapi-key)
-  return "*REMOVED*"
+  // Environment variable (set the rotated key here for the current week)
+  const envKey = process.env.FREELLM_API_KEY
+  if (envKey) {
+    return envKey
+  }
+
+  // Local secrets file that you rotate weekly: ~/.secrets/freellmapi-key
+  // This path is local to the developer machine and is never committed.
+  const secretPath = join(homedir(), ".secrets", "freellmapi-key")
+  if (existsSync(secretPath)) {
+    const key = readFileSync(secretPath, "utf8").trim()
+    if (key) {
+      return key
+    }
+  }
+
+  throw new Error(
+    "media-gen: no API key found. Put the current freellmapi key in the FREELLM_API_KEY " +
+      "environment variable or in ~/.secrets/freellmapi-key (rotate it weekly). " +
+      "Hardcoded keys are not allowed in the repo."
+  )
 }
