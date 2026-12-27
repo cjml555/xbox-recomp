@@ -633,6 +633,54 @@ static thread_local double tl_90c0_ms = 0;
 extern "C" uint64_t g_loop_hits[12] = {};
 
 // Perfil de las llamadas virtuales del bucle loc_822C24E0 (822C1FA8): destino y ns.
+
+// ── Muestreo de PC a nivel de instruccion (SIGPROF ~1 kHz) ──────────────────
+#include <signal.h>
+#include <sys/time.h>
+#include <ucontext.h>
+#include <dlfcn.h>
+static uint64_t g_pc_base = 0;
+static const int kPcN = 4096;
+static uint32_t g_pc_off[kPcN];
+static uint32_t g_pc_cnt[kPcN];
+static void mcla_pc_sig(int, siginfo_t*, void* uc) {
+    const uint64_t pc = (uint64_t)((ucontext_t*)uc)->uc_mcontext.pc;
+    if (!g_pc_base || pc < g_pc_base) return;
+    const uint32_t off = (uint32_t)(pc - g_pc_base);
+    uint32_t h = (off * 2654435761u) & (kPcN - 1);
+    for (int i = 0; i < 32; ++i) {
+        const uint32_t j = (h + i) & (kPcN - 1);
+        if (g_pc_off[j] == off) { ++g_pc_cnt[j]; return; }
+        if (!g_pc_off[j]) { g_pc_off[j] = off; g_pc_cnt[j] = 1; return; }
+    }
+}
+static void mcla_pc_init() __attribute__((constructor));
+static void mcla_pc_init() {
+    Dl_info di;
+    if (dladdr((void*)&mcla_pc_init, &di)) g_pc_base = (uint64_t)di.dli_fbase;
+    struct sigaction sa = {};
+    sa.sa_sigaction = mcla_pc_sig;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &sa, nullptr);
+    struct itimerval it = {};
+    it.it_interval.tv_usec = 1000; it.it_value.tv_usec = 1000;
+    setitimer(ITIMER_PROF, &it, nullptr);
+}
+static void mcla_pc_dump() {
+    char buf[700] = {}; int o = 0; uint64_t tot = 0;
+    for (int i = 0; i < kPcN; ++i) if (g_pc_off[i]) tot += g_pc_cnt[i];
+    for (int k = 0; k < 8; ++k) {
+        int best = -1;
+        for (int i = 0; i < kPcN; ++i) if (g_pc_off[i] && (best < 0 || g_pc_cnt[i] > g_pc_cnt[best])) best = i;
+        if (best < 0 || !g_pc_cnt[best]) break;
+        o += snprintf(buf + o, sizeof(buf) - o, "%d)0x%x %u %.1f%% | ", k+1, g_pc_off[best], g_pc_cnt[best],
+                      tot ? 100.0 * g_pc_cnt[best] / tot : 0.0);
+        g_pc_off[best] = 0; g_pc_cnt[best] = 0;
+    }
+    SDL_Log("[MCLA_PC] base=0x%llx total=%llu %s", (unsigned long long)g_pc_base, (unsigned long long)tot, buf);
+    for (int i = 0; i < kPcN; ++i) { g_pc_off[i] = 0; g_pc_cnt[i] = 0; }
+}
+
 struct MclaIndirectStat { uint32_t target; uint64_t ns; uint32_t count; };
 static MclaIndirectStat g_indirect[256] = {};  // reparto agregado por destino
 extern "C" uint64_t MclaNowNs() {
@@ -725,7 +773,8 @@ extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
             }
             uint64_t shown_ns = 0, shown_calls = 0;
             for (int k = 0; k < 10; ++k) { shown_ns += top[k].ns; shown_calls += top[k].count; }
-            SDL_Log("[MCLA_VirtCalls] total %.1fms en %llu llamadas, %d destinos",
+            mcla_pc_dump();
+        SDL_Log("[MCLA_VirtCalls] total %.1fms en %llu llamadas, %d destinos",
                     total_ns / 1e6, (unsigned long long)total_calls, distinct);
             char buf[700] = {};
             int off = 0;
