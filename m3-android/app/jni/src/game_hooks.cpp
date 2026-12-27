@@ -642,14 +642,14 @@ extern "C" uint64_t g_loop_hits[12] = {};
 static const int kPcN = 4096;
 static uint64_t g_pc_key[kPcN];
 static uint32_t g_pc_cnt[kPcN];
-static struct { uint64_t start, end; char name[28]; } g_mods[32];
+static struct { uint64_t start, end; char name[28]; } g_mods[256];
 static int g_mods_n = 0;
 static void mcla_pc_maps() {
     FILE* f = fopen("/proc/self/maps", "r");
     if (!f) return;
     char line[512];
     g_mods_n = 0;
-    while (fgets(line, sizeof(line), f) && g_mods_n < 32) {
+    while (fgets(line, sizeof(line), f) && g_mods_n < 256) {
         uint64_t a = 0, b = 0;
         char perms[8] = {}, nm[256] = {};
         if (sscanf(line, "%llx-%llx %7s %*s %*s %*s %255s", (unsigned long long*)&a,
