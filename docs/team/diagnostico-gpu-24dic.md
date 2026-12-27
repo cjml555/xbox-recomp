@@ -1336,3 +1336,42 @@ Banco a 55 C, 24-25 ticks/2 s. `822E6408` 36,6 ms.
   8230AF18 1.824x 0,015, 822E5B30 1.295x 0,000.
 - Faltan por abrir: el cuerpo de `822D87B8` (597 lineas) y el de `8230E598`
   (457) — sus callees directos aun no estan envueltos.
+
+## 68. deep14: 822D87B8 -> 822D8350 y 8230E598 -> 8230E880 (26 dic)
+
+Banco a 52,6-54,6 C, 21-24 ticks/2 s. `822E6408` 50,0 ms (con el telefono
+alternando; usar como referencia las medias de cada funcion).
+
+- `822D87B8` 2.015x 0,213 ms (=429 ms/2 s): **`822D8350` 1.204x 0,347 ms
+  (=418 ms/2 s = 17 ms/frame)** lo copa; 82190BD8 3.569x 0,029 (=103 ms/2 s);
+  82187BE0 5.564x 0,000; 8217C088 5.797x 0,001; 822E5AD0 42x 0,002; 822E62C0
+  27x 0,004; 822E59E8 27x 0,005; 82187BF0 2.266x 0,000.
+- `8230E598` 15.708x 0,021 ms (=330 ms/2 s): **`8230E880` 4.242x 0,069 ms
+  (=293 ms/2 s = 12 ms/frame)** lo copa; 8230D2C0 294x 0,119; 8230B190
+  5.124x 0,000. `8230E880` (76 lineas) llama a `8230E598` (recursion) y a
+  `8230BF50`.
+- `822D8350` (656 lineas): 822D7338 x7, 82190890 x7, 82190870 x4, 822F7338 x3,
+  822D69F0 x3, 8233A5A0 x2, 823112C0 x2, 822F74F0 x2, 822F3918 x2, 822F10D0 x2,
+  82190880 x2, 8218F8D0 x2, 822F7480, 822DACF0, 822DACC8, 822DAAC8, 821908A8,
+  sub_82130000.
+- Envueltos para deep15.
+
+## 69. deep15: 822D8350 sin bucles y 8230E598<->8230E880 es recursion (26 dic)
+
+Banco a 55-55,7 C, 24-25 ticks/2 s.
+
+- `822D8350` 1.589x 0,277 ms (=440 ms/2 s = 18 ms/frame). **No tiene ningun
+  bucle** (656 lineas rectas). Callees: `822D7338` 2.670x 0,046 (=123 ms/2 s =
+  5 ms/frame), 822F3918 1.016x 0,008, 822F74F0 816x 0,005, 822F7480 3.487x
+  0,000, 8233A5A0 1.312x 0,001, 822F7338 865x 0,001, 822D69F0 5.220x 0,000,
+  82190870 2.281x 0,000, 82190880 4.092x 0,000, 821908A8 3.520x 0,000. Los
+  ~12 ms/frame restantes estan en su propio cuerpo.
+- `8230E598` 20.064x 0,019 (=381 ms/2 s): `8230E880` 5.496x 0,062 (=341 ms/2 s
+  = 14 ms/frame); `8230E880` llama a `8230E598` (recursion) y a `8230BF50`
+  5.496x 0,001. La recursion es la iteracion: ~836 visitas/frame x 0,02 ms.
+- `822D87B8` 2.956x 0,154 (=455 ms/2 s = 19 ms/frame) confirma la cadena.
+
+Lectura: en el guest no queda un bucle gordo que contar — son funciones de
+estado grandes llamadas muchas veces (rectas) y una recursion. El otro bloque
+(grcDevice_EndFrame, 48 ms/frame) sigue sin abrir: miles de llamadas D3D
+(82415DC8 / 82410F88) repartidas.
