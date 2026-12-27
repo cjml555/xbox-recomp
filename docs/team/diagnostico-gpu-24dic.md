@@ -924,3 +924,18 @@ Sus 5 indirectas (VirtCalls): 826E8EC8 2078x 106,9 ms | 826ECF58 1395x 37,7 |
 
 Siguiente: 826E8EC8 (2078 llamadas, 0,05 ms cada una) o 826ED250 (2,2 ms por
 llamada, 48 ms por ventana).
+
+## 38. 826E8EC8: 2.282 llamadas por ventana, 33 us cada una (26 dic)
+
+826E8EC8 (larecomp_recomp.3.cpp): 373 lineas, 0 bucles, 1 indirecta, 7 callees.
+Envuelta con sus callees e instrumentada la indirecta (VirtCalls):
+
+- 826E8EC8: 2282 llamadas/2 s (~114 por frame), 0,0 ms avg (33 us cada una),
+  75,3 ms por ventana (6,8% del reparto).
+- Callees: 826E5950 3920x, 826E5AB8 2282x, 826E8BF0/826E7BA8/826E6D90/826E8A88
+  2260x cada uno — todos 0,0 ms.
+
+Todo el coste esta en su cuerpo (373 lineas, sin bucles) y en callees triviales.
+El update es ya un mosaico de miles de llamadas pequenas: no hay una bala de
+plata. Atacarlo mas alla pide perfil a nivel de instruccion (muestreo de PC),
+no envolver funciones.
