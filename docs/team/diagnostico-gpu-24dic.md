@@ -1236,3 +1236,31 @@ Banco a 54-55 C: 25-26 ticks/2 s; tick 20-26 ms; update 51,1 ms; espera render
 - `82131008` (31.cpp, 142 lineas) reparte en `823043F8`, `82304398`, `82304348`,
   `822C0980`, `822BF208`, `821FC008`, `821C0750` x2 (ya envuelta) y
   `sub_82130000` x2 (ya envuelto). Envueltos todos (y 82131008) para deep7.
+
+## 62. El frame de render se parte en dos: 822C0980 (41,7) y 82304398 (39,9) (deep7)
+
+Banco a 52,6-54 C, 24-25 ticks/2 s, tick 20,8-24,1 ms.
+
+- `82131008`: 24 llamadas x **82,1 ms** (max 153,5) = el frame de render.
+  - `822C0980` **41,7 ms** (346 lineas, 24x).
+  - `82304398` **39,9 ms** (59 lineas, 24x; se llama al final del frame).
+  - `82304348` 0,2 ms; `822BF208` 0,1; `823043F8` 0,0; `sub_82130000` 116.616
+    llamadas a 0,0 (bucle del guest); `821C0750` 57x 0,0; `821FC008` sin linea.
+- Sonda deep8: callees de los dos y su indirecta.
+
+## 63. deep8: 82304398 -> 821775D8 -> grcDevice_EndFrame; 822C0980 -> 822E6408 (26 dic)
+
+Banco a 55-57 C, 24-25 ticks/2 s, tick 26,6-29,4 ms. `82131008` 82,5 ms.
+
+- `822C0980` 40,6 ms -> **`822E6408` 36,3 ms** (25x); `822C5348` 1,0 ms (96x);
+  el resto de callees (82371368, 8236FCE8, 8236F910, 823061D0, 82305A00,
+  82304620, 82304610, 823045E0, 822CC8C8, 822CC5E0, 821FD640, 821F7D68,
+  8217FFF8, 82189E80) a 0,0.
+- `82304398` 41,9 ms -> su `bctrl` (vtable+20) va a **0x821775D8** (24x,
+  41,9 ms/frame; antes del bctrl: 82189E80 41.153x, 8217F768 36.662x,
+  822F24B0 75x, todos 0,0). `821775D8` (0.cpp, 133 lineas) es un bucle de
+  timebase (`mftb` hasta que la parte baja no sea 0) y termina en
+  **`grcDevice_EndFrame`** (0x8217B7B0, 40.cpp, 528 lineas) — el cierre de
+  frame del guest (nombre de simbolo conocido).
+- Sonda deep9: `grcDevice_EndFrame` + sus 11 callees y su unica indirecta
+  (vtable+72 de un objeto +4).
