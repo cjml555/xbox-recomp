@@ -1126,3 +1126,45 @@ Banco, sombras OFF, 640x360, telefono a 51,9-52,9 C: tick 27,7-31,4 ms,
   8261E890, 8261E810, 825BF438, 825BF040, 8256F958, 8256CCB0, 8244D150,
   82203388, 821C4B00.
 - Instrumentados unos y otros para la ronda `deep3`.
+
+## 56. 8258D9F0 (deep3): 8258D5F0 es una espera y 825BFD20 un mosaico (26 dic)
+
+Banco, sombras OFF, 640x360, telefono a 55-56 C: tick 25,3-28,6 ms, 24-25
+ticks/2 s. Update `822C1FA8` 53,3 ms por frame.
+
+- `8258D9F0` 7,1 ms x 50 (~2/frame, 355 ms/2 s):
+  - `8258D5F0` **3,8 ms** x 50 (190 ms/2 s):
+    - `821C4338` 1,9 ms x 125 en total (50 vienen de aqui = 95 ms/2 s) y
+      `821C4278` 7.598 llamadas a 0,0.
+    - `821C4338` -> `8244EDF8` 1,8 ms x 125 (225 ms/2 s): es un **thunk**
+      (`r7=0; b 0x8244ed48`) -> `8244ED48` -> **`NtWaitForMultipleObjectsEx`**
+      con timeout infinito (r6=-1). Es una ESPERA a objetos del kernel (los
+      trabajadores de la cola del juego), no CPU: ~3,8 ms por frame del hilo
+      principal.
+    - El otro ~1,9 ms/frame de `8258D5F0` esta en su propio bucle (drena un
+      contador global; la rama que llama a `8258D3F8` no se tomo: 8258D3F8
+      nunca aparece en el log).
+  - `825BFD20` 2,3 ms x 50 (115 ms/2 s; 531 lineas, 0 indirectas):
+    `825BF438` 0,2 ms x 301 (60 ms/2 s), `821C4B00` 0,1 ms x 800 (80 ms/2 s),
+    `82203388` 1.090x 0,0; `821C8F70` 15.787x y `821C8F08` 13.473x a 0,0;
+    el resto (82130528, 8261E890, 8261E810, 825BF040, 8256F958, 8256CCB0) 0,0.
+  - `8258B210` 0,9 ms x 50 (45 ms/2 s).
+
+## 57. Memo de RequestRange por epoca: acierta poco y no se demuestra (26 dic)
+
+Idea probada: guardar por hilo las ultimas 16 peticiones (inicio, longitud)
+que salieron limpias y devolver `true` sin tomar el candado si no ha cambiado
+la validez (contador epoca que suben MakeRangeValid, la invalidacion,
+InvalidateAllPages y SetSystemPageBlocksValidWithGpuDataWritten).
+
+Medido en banco (sombras OFF, 640x360): **memo hits 1.258-1.376 por ventana**
+frente a ~29.000 peticiones: solo el ~4,5 % acierta, porque la epoca sube
+~1.400 veces/s (subidas + fallos) y la vida media de una entrada (~0,7 ms) da
+para ~20 peticiones. Adquisiciones 33.029 -> 29.090 (-12 %, confundido con la
+escena), espera 147 -> 124 ms/s, draw cpu 563 -> 529 ms/s; tick 34 -> 49 ms y
+21-22 ticks/2 s (la escena de esa corrida tenia ~1.825 draws/frame frente a
+~1.500). Sin ganancia clara: **revertido** y build reinstalado sin memo.
+
+Lectura: la repeticion exacta de una misma peticion dentro de la misma epoca es
+rara; el cuello del candado no se arregla por ahi sino por frecuencia o por
+diseno (mover el candado o reducir las peticiones por draw).
