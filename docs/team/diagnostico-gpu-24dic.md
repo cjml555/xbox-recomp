@@ -1029,3 +1029,11 @@ v5, sombras OFF, tráfico ON, densidad 150, 1 ronda (sh2 r4): tick 50 ms,
 23 ticks/2 s, reloj 100 %, 126 pases, 1.721 draws. Antes de la coalescencia de
 mprotect y MaybeYield (sh2 r1-r3): tick 81 ms, 17 ticks/2 s, reloj 94 %,
 175 pases, 1.828 draws.
+
+## 50. Conduciendo, 3 rondas (r4-r6): mediana reloj 100 %, 24 ticks/2 s (26 dic)
+
+sh2 (sombras OFF, tráfico ON, densidad 150), v5:
+r4: tick 50, ticks/2s 23, reloj 100 %, pases 126, draws 1721
+r5: tick 48, ticks/2s 24, reloj 100 %, pases 119, draws 1600
+r6: tick 45, ticks/2s 24, reloj 100 %, pases 129, draws 1436
+MEDIANA: tick 48 ms, 24 ticks/2 s, reloj 100 %, 126 pases, 1.600 draws.
