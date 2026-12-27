@@ -1430,3 +1430,44 @@ Medido (mediana de ~20 ventanas; deep17 a 52,9-54 C, deep16 a 58,4):
 - subidas 1.093 → 753-829/s; invalidaciones ~807/s.
 - lo que queda del request: **upload ~135 ms/s, casi todo EPMC (~127)**.
 - Escena verificada en la captura (coche, calle, HUD): sin artefactos.
+
+## 72. EPMC desglosado: un mprotect por subida (~100 us) (26 dic, deep19/20)
+
+Marcas nuevas: en `xmemory.cpp` (`EnableAccessCallbacks`: calls, paginas, wait, loop,
+protect + Protect calls + origen) y en `command_processor.cpp` (`GPU epmc ... | src
+upload X prim Y mrv Z`) mas el desglose `GPU bind cpu` (sysconst, consts, imginfo,
+writes+upd, bind).
+
+deep19 (55 C): 3.246-4.317 llamadas/s, 150k-1,2M paginas/s, wait 14-41 ms/s, loop
+2-6, protect 55-85 ms/s en 664-954 Protect (58-97 us cada uno).
+
+deep20 (53,6 C), con origen: llamadas ~3.945/s = 3 heaps x (upload 831 + mrv 480);
+`prim 0` (la cache de primitivas acierta siempre). **Protect: 836/s, 93 ms/s,
+~110 us cada uno, y 836 == upload 831 → un mprotect por subida.** loop 2,8 ms/s,
+wait 8,5 ms/s. Las llamadas de `MakeRangeValid(watch_after=true)` (~480/s) no
+protegen (paginas ya vigiladas).
+
+Lectura: el coste de EPMC es esencialmente `mprotect` (volver a vigilar en RO) una
+vez por subida (~800-830/s). Palancas sin tocar: reducir ciclos de subida
+(paginas calientes, hoy `shared_memory_hot_page_faults=0` y la ruta rapida
+aborta con cualquier pagina caliente por `AnyPageHot` global) o agrupar mprotects.
+
+Deep20 de referencia para bindings: draw cpu 452 ms/s; bindings 80 ms/s
+(sysconst 5,8 / consts 15,9 / imginfo 5,0 / writes+upd 45,4 / bind 3,8).
+
+## 73. Bindings: reutilizar los descriptor sets de texturas si no cambian (deep21)
+
+`UpdateBindings` reescribia cada draw los descriptor sets de texturas/samplers
+(«writes+upd» 45 ms/s, el 57 % de la fase bindings): la marca de validez se
+borraba siempre (TODO de Triang3l). Cambio: se rellenan siempre los
+`VkDescriptorImageInfo` (con `memset` para comparar bytes estables y
+`last_texture_set_counts_` para exigir el mismo par texturas/samplers) y si
+coinciden con lo escrito en este frame (`values_up_to_date` con el bit puesto)
+se conserva el set y su enlace sin `vkUpdateDescriptorSets`. `tex sets writes X
+reuse Y` en `GPU bind cpu`.
+
+Medido (deep21 a 56,3 C vs deep20 a 53,6 C): reuse 9.227 de 21.152 set-writes
+por ventana (44 %); `writes+upd` 45,4 → **38,9 ms/s**; `bindings` 80 → 76;
+`draw cpu` 452 → 425 ms/s; ticks 23 (igual). Captura sin artefactos.
+El resto de la fase: consts 15,8 (uniform buffers), imginfo 6,9, sysconst 5,8,
+bind 3,2.
