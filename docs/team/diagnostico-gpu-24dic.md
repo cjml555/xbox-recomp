@@ -1022,3 +1022,10 @@ Revertido el cambio de NtAllocateVirtualMemory (sin ganancia). ShadowSet/Remove
 reconstruian un vector nuevo con malloc en cada llamada: ahora fast-path si el
 rango ya esta cubierto con la misma proteccion y vector estatico reutilizado.
 Banco: tick 40 ms, 21 ticks/2 s, reloj 998; MCLA_PC sin cambio apreciable.
+
+## 49. Conduciendo con todo lo nuevo: reloj 100 %, 23 ticks/2 s (26 dic)
+
+v5, sombras OFF, tráfico ON, densidad 150, 1 ronda (sh2 r4): tick 50 ms,
+23 ticks/2 s, reloj 100 %, 126 pases, 1.721 draws. Antes de la coalescencia de
+mprotect y MaybeYield (sh2 r1-r3): tick 81 ms, 17 ticks/2 s, reloj 94 %,
+175 pases, 1.828 draws.
