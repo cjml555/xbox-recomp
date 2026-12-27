@@ -1501,3 +1501,29 @@ Resumen de la ruta de upload (banco): request cpu ~155-180 ms/s = lock+scan
 por subida, 88-145 us) + memcpy 8-9 + submit 1**; ~700-880 subidas/s de 1
 pagina. Sin cambiar la semantica de vigilancia (mprotect al subir + fault al
 escribir el guest), no queda palanca barata ahi.
+
+## 76. Ruta de upload: pagina de validez de 64 KB (cvar shared_memory_page_size_log2) — gana (deep24/25 vs 21/26)
+
+La ruta de upload es un mprotect por subida (~900-1.000/s, 90-130 us cada uno) +
+memcpy. Idea: si la unidad de validez/vigilancia es mayor que la pagina del host
+(4 KB), cada fallo/invalidacion/mprotect cubre un bloque entero (16 paginas de
+4 KB): sube el memcpy por subida pero se juntan fallos y protecciones vecinas.
+
+Cambio: cvar `shared_memory_page_size_log2` (0 = pagina del host; se aplica solo
+si es mayor, tope 20), leida en el constructor de `SharedMemory`. Todo el
+codigo usa el accesorio `page_size_log2()` (vulkan/d3d12 shared memory, watchers,
+texturas), sin asunciones de 4 KB.
+
+Medido en banco (medianas de ~40 ventanas):
+- con 16 (64 KB): deep24 (49,5-51,2 C) y deep25 (50,6-52,6 C) → **draw cpu 393
+  y 388 ms/s**; protect **36,9 y 36,4 ms/s (~900-1.000 Protect, 36-38 us c/u)**;
+  upload 91/95; memcpy 26/27 (64 KB/subida, 50-60 MB/s); lock+scan 24/25; lock
+  wait 13; prim 91/87; vfetch 42/42.
+- base 4 KB: deep21 (56,3 C) draw cpu 425, protect 77 (88 us/u), upload 114;
+  deep26 (54-55 C) draw cpu 455, protect 91 (130 us/u), upload 126, lock+scan
+  43, wait 28.
+- ticks: 23/23 vs 23/23,5/24,5 — sin cambio claro (el frame lo marca el guest).
+- Captura de deep24 correcta (sin artefactos).
+- Ojo: el protect por llamada baja de 88-130 us a 36-38 us (no es solo
+  temperatura) y el memcpy sube 10 → 27 ms/s. Se activa con
+  `cvar_overrides: ["shared_memory_page_size_log2=16"]`.
