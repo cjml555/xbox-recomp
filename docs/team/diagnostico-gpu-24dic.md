@@ -911,3 +911,16 @@ Envuelta la terna y sus callees (TickProf, por llamada):
 - 822CB350 24x avg 3,6 ms -> 822A43C8 24x 3,2 ms (anidado), 8270AE38 0,3
 
 Siguiente: 826D75D8 (12,4 ms por llamada, el mayor ahora) y 822C7870 (cuerpo).
+
+## 37. 826D75D8: 1.037 lineas, 8 bucles, y dentro 826E8EC8 (26 dic)
+
+826D75D8 (larecomp_recomp.52.cpp): 1037 lineas, 8 bucles, 5 indirectas, 15
+callees. 22 llamadas/2 s, avg 12,9-13,9 ms.
+
+Sus 5 indirectas (VirtCalls): 826E8EC8 2078x 106,9 ms | 826ECF58 1395x 37,7 |
+826EB3B0 1398x 10,7. Callees directos: 826ED250 22x 2,2 ms, 8257FCE0 22x 0,9,
+826F79F0 22x 0,7, 826F05C8 22x 0,5; muy frecuentes a 0,0: 822F10D0 26575x,
+82387A18 3026x, 822A3998 2971x.
+
+Siguiente: 826E8EC8 (2078 llamadas, 0,05 ms cada una) o 826ED250 (2,2 ms por
+llamada, 48 ms por ventana).
