@@ -952,3 +952,19 @@ llama a 826E0438 (261 lineas) y este reparte entre sus callees. Medido (banco):
 - resto (826DE5E0..826E0390, 13 mas) 0,0 ms
 
 Siguiente nivel: 826E0438 (1,3 ms por llamada) y 826DF260 (1,0 ms).
+
+## 40. PC sampling: el CPU se va en syscalls de libc (26 dic)
+
+Con el mapa de modulos se vio que los PC sin nombre caen en libc.so (via root
+su: /proc/<pid>/maps). Traducidos con nm -D (base 7a14af7000, off 58000):
+
+- 0x7a14b35ba4 (10-12%) -> syscall+0x24
+- 0x7a14b760cc (3.6-3.8%) -> sched_yield+0xc
+- 0x7a14b7544c (2.2%) -> nanosleep+0xc
+- 0x7a14b7428c (1.8%) -> mprotect+0xc
+- 0x7a14b7588c (1.2%) -> clock_adjtime (stub de syscall)
+- librexruntime.so+0x4748cc 4.6-5.3% (runtime)
+
+O sea: a nivel de instruccion el CPU esta en syscalls (espera: sched_yield /
+nanosleep / futex) y en mprotect (cambios de proteccion de paginas de memoria
+compartida), no en el cuerpo de funciones recompiladas.
