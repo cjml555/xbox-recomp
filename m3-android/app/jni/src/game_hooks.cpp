@@ -440,7 +440,7 @@ static void ArmVoiceFlagWatch(uint32_t guest_address, const char* from) {
         ++calls;                                                                      \
         const auto now = std::chrono::steady_clock::now();                            \
         if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) { \
-            SDL_Log("[MCLA_TickProf] %s calls=%u avg=%.1f ms max=%.1f ms", #fn,       \
+            SDL_Log("[MCLA_TickProf] %s calls=%u avg=%.3f ms max=%.2f ms", #fn,       \
                     calls, sum_ms / calls, max_ms);                                   \
             sum_ms = 0.0; max_ms = 0.0; calls = 0; last = now;                        \
         }                                                                             \
@@ -631,6 +631,55 @@ MCLA_TIMED_WRAPPER(rex_sub_82415EE8)
 MCLA_TIMED_WRAPPER(rex_sub_82410F88)
 MCLA_TIMED_WRAPPER(rex_sub_8218BAA0)
 MCLA_TIMED_WRAPPER(rex_sub_82189CE0)
+// 822E6408 (37 ms/frame): sus cuatro callees y descendencia.
+MCLA_TIMED_WRAPPER(rex_sub_82612348)
+MCLA_TIMED_WRAPPER(rex_sub_82612C70)
+MCLA_TIMED_WRAPPER(sub_82179288)
+MCLA_TIMED_WRAPPER(rex_sub_822F0F38)
+MCLA_TIMED_WRAPPER(rex_sub_8218AEF8)
+MCLA_TIMED_WRAPPER(rex_sub_822F4E60)
+MCLA_TIMED_WRAPPER(rex_sub_8241E428)
+MCLA_TIMED_WRAPPER(rex_sub_824225E0)
+MCLA_TIMED_WRAPPER(rex_sub_822E60E0)
+MCLA_TIMED_WRAPPER(rex_sub_82189E20)
+MCLA_TIMED_WRAPPER(rex_sub_82189EE0)
+MCLA_TIMED_WRAPPER(rex_sub_82177DF0)
+// Resto de callees de 822E6408 (750 líneas, 5 indirectas).
+MCLA_TIMED_WRAPPER(rex_sub_8241CB08)
+MCLA_TIMED_WRAPPER(rex_sub_8241C7C0)
+MCLA_TIMED_WRAPPER(rex_sub_822F7570)
+MCLA_TIMED_WRAPPER(rex_sub_822F7550)
+MCLA_TIMED_WRAPPER(rex_sub_822E5ED8)
+MCLA_TIMED_WRAPPER(rex_sub_822E55D0)
+MCLA_TIMED_WRAPPER(rex_sub_8217C088)
+// Virtual de 822E6408: 822DABE8 (2,3 ms x9/frame) y 8230F8E0 (4,3 ms/frame).
+MCLA_TIMED_WRAPPER(rex_sub_822DABE8)
+MCLA_TIMED_WRAPPER(rex_sub_822DAAC8)
+MCLA_TIMED_WRAPPER(rex_sub_822D5468)
+MCLA_TIMED_WRAPPER(rex_sub_8230F8E0)
+MCLA_TIMED_WRAPPER(rex_sub_823112C0)
+MCLA_TIMED_WRAPPER(rex_sub_8217FED0)
+MCLA_TIMED_WRAPPER(rex_sub_82311450)
+MCLA_TIMED_WRAPPER(rex_sub_8230F3A0)
+MCLA_TIMED_WRAPPER(rex_sub_8230AC20)
+MCLA_TIMED_WRAPPER(rex_sub_822F3BA8)
+MCLA_TIMED_WRAPPER(rex_sub_8230F608)
+MCLA_TIMED_WRAPPER(rex_sub_822F1678)
+MCLA_TIMED_WRAPPER(rex_sub_822F1098)
+// 822DABE8 -> 822D5468 -> 822D9078 -> 822D8E50 y 8230F3A0 (381 líneas).
+MCLA_TIMED_WRAPPER(rex_sub_822D9078)
+MCLA_TIMED_WRAPPER(rex_sub_822D8E50)
+MCLA_TIMED_WRAPPER(rex_sub_82190890)
+MCLA_TIMED_WRAPPER(rex_sub_822D87B8)
+MCLA_TIMED_WRAPPER(rex_sub_822D66E8)
+MCLA_TIMED_WRAPPER(rex_sub_8218F8D0)
+MCLA_TIMED_WRAPPER(rex_sub_823DBF10)
+MCLA_TIMED_WRAPPER(rex_sub_8230E598)
+MCLA_TIMED_WRAPPER(rex_sub_8230CF50)
+MCLA_TIMED_WRAPPER(rex_sub_8230BAF0)
+MCLA_TIMED_WRAPPER(rex_sub_8230AFC8)
+MCLA_TIMED_WRAPPER(rex_sub_8230AF18)
+MCLA_TIMED_WRAPPER(rex_sub_822E5B30)
 // 822C52C8 -> 822C7870 / 822D3C20 / 822CB350 y callees.
 MCLA_TIMED_WRAPPER(rex_sub_822C7870)
 MCLA_TIMED_WRAPPER(rex_sub_822D3C20)

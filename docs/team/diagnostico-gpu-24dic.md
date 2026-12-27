@@ -1264,3 +1264,75 @@ Banco a 55-57 C, 24-25 ticks/2 s, tick 26,6-29,4 ms. `82131008` 82,5 ms.
   frame del guest (nombre de simbolo conocido).
 - Sonda deep9: `grcDevice_EndFrame` + sus 11 callees y su unica indirecta
   (vtable+72 de un objeto +4).
+
+## 64. deep10: 822E6408 (41,5 ms) es cuerpo propio o sus 5 indirectas (26 dic)
+
+Banco a 53,6-54,3 C, 24-25 ticks/2 s. `822E6408` (79.cpp, 750 lineas, 5
+indirectas, 52 gotos): **41,5 ms** por llamada. Envueltos sus callees:
+
+- 82612348 49x, 822F0F38 24x, 8241E428 73x, 822E60E0 24x (285 lineas: llama a
+  8217F768 x14, 82189E20 x2, 82189EE0, 82177DF0), 8218AEF8 24.875x,
+  82189E20 3.100x, 82177DF0 192x, 8217F768 38.120x — **todos por debajo de
+  0,05 ms** (el log redondea a 0,1). El coste esta en su propio cuerpo o en sus
+  5 indirectas.
+- `grcDevice_EndFrame`: el bucle `loc_8217B89C` (slot 11) da 480 vueltas por
+  ventana / 24 llamadas = **20 por frame** — bucle pequeno; las ~1.900
+  llamadas/frame de 82415DC8 y ~1.700 de 82410F88 vienen de otros llamadores.
+- Sonda deep11: log con 3 decimales (`avg=%.3f`) para deshacer el redondeo,
+  las 5 indirectas de 822E6408 instrumentadas y sus 7 callees restantes
+  (8241CB08, 8241C7C0, 822F7570, 822F7550, 822E5ED8, 822E55D0, 8217C088).
+
+## 65. deep11: 822E6408 -> virtuales 822DABE8 (21 ms/frame) y 8230F8E0 (4,3 ms) (26 dic)
+
+Banco a 52,9-54,3 C, 24-25 ticks/2 s. `822E6408` 40,6 ms.
+
+- Con 3 decimales sus callees siguen siendo diminutos: 8218AEF8 23.705x 0,000;
+  8217F768 36.414x 0,001; 8217C088 8.006x 0,001; 8217C658 1.881x 0,003;
+  822E55D0 821x 0,016 (13 ms/2 s); 822E5ED8 24x 0,056; 822E60E0 24x 0,034;
+  822F7570 753x 0,000; 822F7550 818x 0,000; 82612348 49x 0,005; 822F0F38 24x
+  0,005; 8241E428 75x 0,001; 82177DF0 192x 0,000. Suma ~3 ms/frame.
+- Las 5 indirectas de 822E6408 (216 llamadas en total): **0x822DABE8** 216x
+  **506,1 ms/2 s** (2,34 ms x 9/frame = **21 ms/frame**) y **0x8230F8E0** 24x
+  **104,2 ms/2 s** (4,3 ms/frame).
+- `822DABE8` (66.cpp, 47 lineas) llama a `822D5468` y `822DAAC8`;
+  `8230F8E0` (117.cpp, 646 lineas) llama a 823112C0 x3, 8218AEF8 x3,
+  8217FED0 x3, 82311450 x2, 8230F3A0 x2, 8230AC20 x2, 822F3BA8 x2,
+  821CE490 x2, 8230F608, 822F1678, 822F1098, 8217F768 x6.
+- Envueltos todos para deep12.
+
+## 66. deep12: 822DABE8 -> 822D5468 (1,90 ms) y 8230F8E0 -> 8230F3A0 (0,08 ms) (26 dic)
+
+Banco a 54,6-55,7 C, 24-25 ticks/2 s. `822E6408` 31,0 ms (con el telefono caliente
+baja; la cifra de referencia es la de deep11).
+
+- `822DABE8` 217x **1,938 ms**; `822D5468` 217x **1,897 ms** (casi todo);
+  `822DAAC8` 2.659x 0,103 ms (=274 ms/2 s, lo llama tambien 822D8E50).
+- `8230F8E0` 25x **4,337 ms**; callees: `8230F3A0` 1.325x 0,080 ms (=106 ms/2 s),
+  82311450 1.428x 0,004; 823112C0 1.660x 0,000; 8217FED0 11.798x 0,000;
+  822F3BA8 25x 0,003; 82205248 8.787x 0,001; el resto sin linea (no llamados).
+- `822D5468` (103.cpp, 76 lineas) -> 82205248 (0,001 ms) y `822D9078`
+  (7 lineas, thunk) -> `822D8E50` (59.cpp, 177 lineas) -> 822F10D0 x2,
+  82190890 x2, 822DAAC8, 822D87B8, 822D66E8, 8218F8D0.
+- `8230F3A0` (60.cpp, 381 lineas) -> 823DBF10 x4, 8230E598, 8230CF50,
+  8230BAF0, 8230AFC8, 8230AF18, 822E5B30, 8218AEF8.
+- Envueltos para deep13.
+
+## 67. deep13: la rama 822DABE8 va a 822D87B8 (19 ms/frame) y 8230F8E0 a 8230E598 (14 ms) (26 dic)
+
+Banco a 55 C, 24-25 ticks/2 s. `822E6408` 36,6 ms.
+
+- `822DABE8` 216x **2,714 ms** (=24,4 ms/frame) -> `822D5468` 209x 2,702 ->
+  `822D9078` 186x 3,034 -> `822D8E50` 186x 3,032. Sus callees:
+  **`822D87B8` 2.834x 0,161 ms (=456 ms/2 s = 19 ms/frame)**,
+  822DAAC8 2.768x 0,150 (=415 ms/2 s, compartido con otras ramas),
+  8218F8D0 1.083x 0,015; 82190890 9.438x 0,000; 822D66E8 186x 0,001;
+  822F10D0 28.336x 0,000.
+- `822D87B8` (89.cpp, 597 lineas, 45 gotos) -> 822E5AD0 x2, 822E62C0,
+  822E59E8, 822D8350, 82205248, 82190BD8, 82187BE0 x2, 82187BF0, 8217F768 x2.
+- `8230F8E0` 24x 4,041 -> **`8230E598` 20.064x 0,017 ms (=341 ms/2 s =
+  14 ms/frame)** (65.cpp, 457 lineas -> 8230E880, 8230D2C0, 8230B190),
+  `8230F3A0` 1.272x 0,077 (=98 ms/2 s = 4 ms/frame) -> 823DBF10 x4,
+  8230CF50 1.176x 0,007, 8230BAF0 1.824x 0,012, 8230AFC8 3.216x 0,000,
+  8230AF18 1.824x 0,015, 822E5B30 1.295x 0,000.
+- Faltan por abrir: el cuerpo de `822D87B8` (597 lineas) y el de `8230E598`
+  (457) — sus callees directos aun no estan envueltos.
