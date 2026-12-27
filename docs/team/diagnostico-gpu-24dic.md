@@ -1406,3 +1406,27 @@ GPU vacie el anillo (~39-45 ms en el sondeo de valla). Las dos fases estan
 serializadas: frame ~82 ms con la GPU al 55 %. Palancas: bajar el draw cpu del
 worker (lock+scan ~13 ms/frame, upload ~8 ms/frame, prim/vfetch) o solapar
 emision y GPU.
+
+## 71. Draw cpu del worker: ruta rapida sin candado en RequestRanges (26 dic, deep17)
+
+De los 471-531 ms/s de `draw cpu` del worker, la mayor parte se iba en
+`RequestRanges`: 33.000 adquisiciones/s del `global_critical_region_` con espera
+~127 ms/s (~11 ms/frame) y scan 177 ms/s, cuando solo ~1.100 llamadas/s hacian
+subida.
+
+Cambio en `rexglue-sdk/src/graphics/shared_memory.cpp` (`RequestRanges`): ruta
+rapida antes del candado — un `atomic_thread_fence(acquire)`, y si no hay
+paginas calientes y todos los bits de valido de los rangos fusionados estan
+puestos (`__atomic_load_n` relajadas), no hay nada que subir → `return true` sin
+candado ni scan. Contadores `g_sm_fast_ok`/`g_sm_fast_slow` + log
+`GPU sm fast: X sin candado / Y con candado`.
+
+Medido (mediana de ~20 ventanas; deep17 a 52,9-54 C, deep16 a 58,4):
+- `GPU sm fast`: **32.033 sin candado / 829 con candado** (97,5 % ruta rapida).
+- adquisiciones 32.803 → **829/s**; espera 127 → **26 ms/s**; scan 177 → 42 ms/s.
+- `vfetch` 145 → 68 ms/s; `prim` 147 → 132; **`draw cpu` 531 → 455 ms/s**
+  (por frame 48,3 → 39,6 ms).
+- frame (2000/ticks) 90,9 → 87,0 ms; ticks 22 → 23 por ventana (+4,5 %).
+- subidas 1.093 → 753-829/s; invalidaciones ~807/s.
+- lo que queda del request: **upload ~135 ms/s, casi todo EPMC (~127)**.
+- Escena verificada en la captura (coche, calle, HUD): sin artefactos.
