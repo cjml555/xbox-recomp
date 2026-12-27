@@ -1007,3 +1007,11 @@ revertir si no se quiere mantener.
 
 Revertido el Sleep <50 us (quedaba neutro/peor); se mantiene MaybeYield con
 YIELD de ARM64. Banco tras revertir: tick 35 ms, 22,5 ticks/2 s, reloj 1002.
+
+## 47. NtAllocateVirtualMemory sin Protect intermedio (26 dic)
+
+AllocFixed ya va unico por rango; el commit con protect sin escritura hacia
+AllocFixed(protect) -> Protect(RW) -> Zero -> Protect(protect). Ahora AllocFixed
+nace RW cuando hay que zeroar y solo queda el Protect final: un mprotect menos
+por commit. Banco: tick 40 ms (vs 35; telefono a 59 C), 21 ticks/2 s, reloj
+1002. MCLA_PC AllocFixed+0x4748cc 2.0%. Sin ganancia medible.
