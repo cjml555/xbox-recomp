@@ -984,3 +984,13 @@ fallaba el try_lock (sin dormir). Cambiado a dormir hasta 200 us (o el timeout
 restante). Banco: tick 37 ms, 22 ticks/2 s, reloj 1002 (igual que antes). MCLA_PC
 sin cambio claro (syscall 7.8%, sched_yield 5.7%, nanosleep 5.0%). La espera
 activa no era el camino critico en el banco.
+
+## 44. MaybeYield con YIELD de ARM64: tick 37 -> 35 ms (26 dic)
+
+MaybeYield hacia sched_yield() (syscall) en cada vuelta de los bucles de espera
+del procesador de comandos (command_processor.cpp:231,1044,1056). Ahora en 63
+de cada 64 vueltas usa la instruccion YIELD de ARM64 (sin syscall) y solo una
+de cada 64 hace sched_yield de verdad.
+
+Banco: tick 35 ms (antes 37), 22 ticks/2 s, reloj 1002. MCLA_PC: syscall 6.6%
+(antes 7.8), sched_yield 4.0% (antes 5.7), nanosleep 3.1% (antes 5.0).
