@@ -976,3 +976,11 @@ invalidacion fina: invalidaciones 1321/s (suben de 846), subidas 636/s de 8,7 KB
 lock+scan 271 ms/s, tick 53 ms (peor que 46-49), reloj 99 %. Sin ganancia: subir
 la granularidad tambien sube los fallos. El coste de mprotect queda donde
 esta (cambios de proteccion por fallo de pagina), no se arregla por cvar.
+
+## 43. WaitMultiple sin yield activo: sin cambio medible (26 dic)
+
+En threading_posix.cpp el bucle de espera multiple hacia yield+continue cuando
+fallaba el try_lock (sin dormir). Cambiado a dormir hasta 200 us (o el timeout
+restante). Banco: tick 37 ms, 22 ticks/2 s, reloj 1002 (igual que antes). MCLA_PC
+sin cambio claro (syscall 7.8%, sched_yield 5.7%, nanosleep 5.0%). La espera
+activa no era el camino critico en el banco.
