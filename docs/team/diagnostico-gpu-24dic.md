@@ -994,3 +994,11 @@ de cada 64 hace sched_yield de verdad.
 
 Banco: tick 35 ms (antes 37), 22 ticks/2 s, reloj 1002. MCLA_PC: syscall 6.6%
 (antes 7.8), sched_yield 4.0% (antes 5.7), nanosleep 3.1% (antes 5.0).
+
+## 45. Sleep <50 us sin nanosleep: sin ganancia (26 dic)
+
+Sleep(duration<50us) (p. ej. XAudio...VolumeChangeMask, Sleep(1 us)) ahora cede
+con MaybeYield en vez de nanosleep. Banco: tick 39 ms (vs 35), 21 ticks/2 s (vs
+22), reloj 1000; MCLA_PC nanosleep 2.8% (vs 3.1), syscall 7.6% (vs 6.6). Neutro
+o algo peor: el nanosleep no venia de ahi (o el giro calienta). Candidato a
+revertir si no se quiere mantener.
