@@ -939,3 +939,16 @@ Todo el coste esta en su cuerpo (373 lineas, sin bucles) y en callees triviales.
 El update es ya un mosaico de miles de llamadas pequenas: no hay una bala de
 plata. Atacarlo mas alla pide perfil a nivel de instruccion (muestreo de PC),
 no envolver funciones.
+
+## 39. 826ED250 -> 826E0438 y 826DF260 (26 dic)
+
+826ED250 (88 lineas, 1 bucle sobre hasta 256 entradas de 848 bytes, estado==2)
+llama a 826E0438 (261 lineas) y este reparte entre sus callees. Medido (banco):
+
+- 826ED250 23x avg 2,8 ms
+- 826E0438 56x avg 1,3 ms  <- el mayor
+- 826DF260 56x avg 1,0 ms
+- 826DED18 56x avg 0,3 ms
+- resto (826DE5E0..826E0390, 13 mas) 0,0 ms
+
+Siguiente nivel: 826E0438 (1,3 ms por llamada) y 826DF260 (1,0 ms).
