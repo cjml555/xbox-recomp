@@ -565,6 +565,60 @@ MCLA_TIMED_WRAPPER(rex_sub_8256F958)
 MCLA_TIMED_WRAPPER(rex_sub_8256CCB0)
 MCLA_TIMED_WRAPPER(rex_sub_82203388)
 MCLA_TIMED_WRAPPER(rex_sub_821C4B00)
+// 826E5AB8 -> 826EA968 (491 líneas) / 826E4DB0 / 826F9EA8 y sus callees.
+MCLA_TIMED_WRAPPER(rex_sub_826EA968)
+MCLA_TIMED_WRAPPER(rex_sub_826E4DB0)
+MCLA_TIMED_WRAPPER(rex_sub_826F9EA8)
+MCLA_TIMED_WRAPPER(rex_sub_826D50E8)
+MCLA_TIMED_WRAPPER(rex_sub_82796BA8)
+MCLA_TIMED_WRAPPER(rex_sub_826EDF18)
+MCLA_TIMED_WRAPPER(rex_sub_826EA240)
+MCLA_TIMED_WRAPPER(rex_sub_826EA190)
+MCLA_TIMED_WRAPPER(rex_sub_826E9AD0)
+MCLA_TIMED_WRAPPER(rex_sub_826E9A40)
+MCLA_TIMED_WRAPPER(rex_sub_826E98D8)
+MCLA_TIMED_WRAPPER(rex_sub_826E94E8)
+MCLA_TIMED_WRAPPER(rex_sub_826E9468)
+MCLA_TIMED_WRAPPER(rex_sub_826F9E50)
+MCLA_TIMED_WRAPPER(rex_sub_82588D90)
+// Hilo de render (82305E38): lo que hace por frame y lo que espera.
+MCLA_TIMED_WRAPPER(rex_sub_82178950)
+MCLA_TIMED_WRAPPER(rex_sub_82178990)
+MCLA_TIMED_WRAPPER(rex_sub_8217C658)
+MCLA_TIMED_WRAPPER(rex_sub_821C3048)
+MCLA_TIMED_WRAPPER(rex_sub_821C91B8)
+MCLA_TIMED_WRAPPER(rex_sub_8218A4E8)
+MCLA_TIMED_WRAPPER(rex_sub_8217BE78)
+MCLA_TIMED_WRAPPER(rex_sub_8217BDE8)
+MCLA_TIMED_WRAPPER(rex_sub_82179950)
+// Frame de render: 82131008 (destino de 821C3048) y sus callees.
+MCLA_TIMED_WRAPPER(rex_sub_82131008)
+MCLA_TIMED_WRAPPER(rex_sub_823043F8)
+MCLA_TIMED_WRAPPER(rex_sub_82304398)
+MCLA_TIMED_WRAPPER(rex_sub_82304348)
+MCLA_TIMED_WRAPPER(rex_sub_822C0980)
+MCLA_TIMED_WRAPPER(rex_sub_822BF208)
+MCLA_TIMED_WRAPPER(rex_sub_821FC008)
+// Callees de 82304398 y 822C0980 (los dos trozos del frame de render).
+MCLA_TIMED_WRAPPER(rex_sub_82189E80)
+MCLA_TIMED_WRAPPER(rex_sub_822F24B0)
+MCLA_TIMED_WRAPPER(rex_sub_8217F768)
+MCLA_TIMED_WRAPPER(rex_sub_822C5348)
+MCLA_TIMED_WRAPPER(rex_sub_82371368)
+MCLA_TIMED_WRAPPER(rex_sub_8236FCE8)
+MCLA_TIMED_WRAPPER(rex_sub_8236F910)
+MCLA_TIMED_WRAPPER(rex_sub_823061D0)
+MCLA_TIMED_WRAPPER(rex_sub_82305A00)
+MCLA_TIMED_WRAPPER(rex_sub_82304620)
+MCLA_TIMED_WRAPPER(rex_sub_82304610)
+MCLA_TIMED_WRAPPER(rex_sub_823045E0)
+MCLA_TIMED_WRAPPER(rex_sub_82304428)
+MCLA_TIMED_WRAPPER(rex_sub_822E6408)
+MCLA_TIMED_WRAPPER(rex_sub_822CC8C8)
+MCLA_TIMED_WRAPPER(rex_sub_822CC5E0)
+MCLA_TIMED_WRAPPER(rex_sub_821FD640)
+MCLA_TIMED_WRAPPER(rex_sub_821F7D68)
+MCLA_TIMED_WRAPPER(rex_sub_8217FFF8)
 // 822C52C8 -> 822C7870 / 822D3C20 / 822CB350 y callees.
 MCLA_TIMED_WRAPPER(rex_sub_822C7870)
 MCLA_TIMED_WRAPPER(rex_sub_822D3C20)
@@ -809,12 +863,13 @@ extern "C" void rex_sub_823057E8(PPCContext& ctx, uint8_t* base) {
     if (ms > max_ms) max_ms = ms;
     const auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() >= 2000) {
-        SDL_Log("[MCLA_LoopHits] 2448=%llu 24e0=%llu 25a4=%llu 263c=%llu 2664=%llu 297c=%llu 2aa4=%llu 2b68=%llu 2c38=%llu",
+        SDL_Log("[MCLA_LoopHits] 2448=%llu 24e0=%llu 25a4=%llu 263c=%llu 2664=%llu 297c=%llu 2aa4=%llu 2b68=%llu 2c38=%llu | d5f0=%llu l10=%llu l11=%llu",
                 (unsigned long long)g_loop_hits[0], (unsigned long long)g_loop_hits[1],
                 (unsigned long long)g_loop_hits[2], (unsigned long long)g_loop_hits[3],
                 (unsigned long long)g_loop_hits[4], (unsigned long long)g_loop_hits[5],
                 (unsigned long long)g_loop_hits[6], (unsigned long long)g_loop_hits[7],
-                (unsigned long long)g_loop_hits[8]);
+                (unsigned long long)g_loop_hits[8], (unsigned long long)g_loop_hits[9],
+                (unsigned long long)g_loop_hits[10], (unsigned long long)g_loop_hits[11]);
         {
             MclaIndirectStat top[10] = {};
             int distinct = 0;

@@ -1168,3 +1168,71 @@ escena), espera 147 -> 124 ms/s, draw cpu 563 -> 529 ms/s; tick 34 -> 49 ms y
 Lectura: la repeticion exacta de una misma peticion dentro de la misma epoca es
 rara; el cuello del candado no se arregla por ahi sino por frecuencia o por
 diseno (mover el candado o reducir las peticiones por draw).
+
+## 58. Vueltas de bucle y estado real de GPU/CPU en el banco (26 dic, loops)
+
+- Durante el banco, telefono a 50-51 C: **gpubusy 561.015 / 1.011.987 = 55 %**,
+  `gpuclk` 500 MHz (max 676), y `top`: `com.mcla.recomp` 141 % (1,4 de 8
+  nucleos), 500 % en idle. Ni la GPU ni la CPU estan saturadas: el frame de
+  ~80 ms es una cadena de esperas/latencias (hilo principal 41-44 ms de update
+  con 4-6 ms dentro de esperas, mas 36-39 ms de espera render-done).
+- Contador de vueltas metido en el bucle `loc_8258D630` de `8258D5F0`
+  (`g_loop_hits[9]`, log `d5f0=` en `MCLA_LoopHits`): **0** en todas las
+  ventanas — el bucle nunca se ejecuta (el contador global de la cola esta a 0).
+  Lo que costaba `8258D5F0` (2,8-3,1 ms) es la espera de `821C4338` ->
+  `8244EDF8` -> `NtWaitForMultipleObjectsEx` (1,8-2,1 ms), no un barrido.
+- Bucle de busqueda de hueco de `821C4B00` (`loc_821C4B80`, `g_loop_hits[10]`,
+  log `l10=`): 2.880-3.120 vueltas por ventana sobre ~760 llamadas = ~4
+  entradas por llamada; barato. Sus 0,1 ms x 32/frame vienen de
+  `821C4278` (lock con backoff), `823DA950` (memcpy 148 B) y `821C4488`
+  (cola + senal), no del barrido.
+- `82576978` (13 lineas) llama directo a `821C4338`: 1,0 ms/frame de espera.
+
+## 59. deep4: 826E8EC8 -> 826E5AB8 es otro mosaico (26 dic)
+
+Banco a 49,5-50,2 C: 24-25 ticks/2 s; update 40,8 ms; espera render 38,9 ms.
+
+- `826E8EC8`: 2.213 llamadas x ~0,06 ms = 128,7 ms/2 s (VirtCalls).
+  `826E5AB8` (71 lineas) reparte en `826EA968` (491 lineas, 8 indirectas,
+  3.918 llamadas), `826E4DB0` (2.213x) y `826F9EA8` (no llega a llamarse en la
+  ventana); todos por debajo de 0,05 ms; `82796BA8` 3.184x, `826EDF18` 1.093x,
+  `826E94E8` 9.609x, el resto 3.918x a 0,0. El coste de `826E8EC8` queda en su
+  cuerpo (373 lineas) y en el mosaico.
+- Update por frame a 12 fps: 822C52C8 30 ms (822C7870 14,1: 8258D9F0 11,6
+  [8258D5F0 5,6 casi todo espera, 825BFD20 4,2, 8258B210 1,4]; 826D75D8 13,0
+  [826E8EC8 5,2, 826ECF58 2,7, 826ED250 1,4]; 822CB350 2,4), 822BF110 3,4,
+  821FC588 2,1, 822A43C8 2,0, 821C4B00 3,2 (dentro de 825BFD20).
+- Sonda siguiente (deep5): envueltas las funciones del hilo de render
+  (82305E38): 82178950, 82178990, 8217C658, 821C3048, 821C91B8, 8218A4E8,
+  8217BE78, 8217BDE8, 82179950 — para ver cuanto de la espera render-done es
+  trabajo de ese hilo y cuanto es parada.
+
+## 60. El hilo de render: 821C3048 se lleva 68,8 ms por frame (26 dic, deep5)
+
+Banco a 51-53 C, 20-22 ticks/2 s (10-11 fps). Update 49,9 ms; espera render
+40,9-45 ms.
+
+- `821C3048` (42.cpp, 129 lineas): **29 llamadas x 68,8 ms (max 150) = 1995
+  ms/2 s** = ~1 llamada por frame y es TODO el trabajo del frame del hilo de
+  render. Es un despachador generico: switch sobre `[obj+16]` (valores 0..4) y
+  `bctr` a `[obj+4]` en 8 ramas (con y sin r3).
+- `821C91B8` (38.cpp) es un thunk de `mc_Sleep`: 4.902 llamadas x 0,6 ms =
+  2.941 ms/2 s sumados (varios hilos del guest durmiendo; tiempo de pared
+  agregado, no CPU).
+- `8217C658` 1.647x 0,0 ms; `8218A4E8` 23x 0,0; `8217BE78` 1.710x 0,0;
+  `8217BDE8` 9.237x 0,0; `82179950` 1.698x 0,0; `82178950`/`82178990` sin
+  llamadas en la ventana.
+- Sonda siguiente (deep6): las 8 `bctr` de `821C3048` instrumentadas para ver
+  el destino real (el que se lleva los 68,8 ms por frame).
+
+## 61. El destino de 821C3048 es 82131008: el frame de render entero (deep6)
+
+Banco a 54-55 C: 25-26 ticks/2 s; tick 20-26 ms; update 51,1 ms; espera render
+20,6 ms.
+
+- `821C3048` 51 llamadas x 38,5 ms en la ventana; la mitad de sus llamadas van
+  a **0x82131008**: 26 llamadas x 78,5 ms = **2.041,8 ms/2 s** (46,8 % del
+  reparto de VirtCalls). Es TODO el frame de render del hilo de render.
+- `82131008` (31.cpp, 142 lineas) reparte en `823043F8`, `82304398`, `82304348`,
+  `822C0980`, `822BF208`, `821FC008`, `821C0750` x2 (ya envuelta) y
+  `sub_82130000` x2 (ya envuelto). Envueltos todos (y 82131008) para deep7.
