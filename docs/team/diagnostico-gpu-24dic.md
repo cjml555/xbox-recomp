@@ -1375,3 +1375,34 @@ Lectura: en el guest no queda un bucle gordo que contar — son funciones de
 estado grandes llamadas muchas veces (rectas) y una recursion. El otro bloque
 (grcDevice_EndFrame, 48 ms/frame) sigue sin abrir: miles de llamadas D3D
 (82415DC8 / 82410F88) repartidas.
+
+## 70. grcDevice_EndFrame = D3DDevice_Swap -> BlockOnFence -> sondeo de la valla (26 dic, deep16)
+
+Banco a 58,4 C (caliente), 23 ticks/2 s; tick 28,5-33,5 ms.
+
+- `grcDevice_EndFrame` 39,07 ms (23x) y **`D3DDevice_Swap` 39,04 ms (23x)** →
+  Swap es todo el cierre de frame.
+- `D3DDevice_Swap` (848 lineas) llama a: 823DA950 x4 (0,002), KickCommandBuffer
+  x3 (94x 0,008), 824294E0, 8242EAB0 0,001, 8242C570 0,002, 8242C540,
+  8242A6E8 0,001, 824296E8 0,015, 82426360, `__imp__VdSwap`, 82412928,
+  D3DDevice_BlockOnFence.
+- **`D3DDevice_BlockOnFence` 316x 3,328 ms (max 116,91)** = 13,7 llamadas/frame
+  → ~45 ms/frame. Llama a `82412F98` **86.412x 0,010 ms** (=3.757/frame; 273
+  por BlockOnFence), 82412ED0 23x 0,004, 82412EA0 23x 0,001.
+- `82412F98` (115.cpp, 123 lineas) es el sondeo: `Patch_FenceSpinThrottle()`
+  (que ya hace yield y sleep de 200 µs), lee `[dev+10896]->[0]` (valor de
+  valla), 8244FEC8 (devuelve `[r13+256]+332`), y si pasaron >=5000 →
+  82425C18; devuelve 1 cuando la valla llego.
+- `D3DDevice_BlockUntilIdle` 0 llamadas (rama no tomada); `D3DDevice_Resolve`
+  930x 0,008; WriteRegisterBlock 28.330x 0,000; SubmitCommandBuffer 94x 0,002;
+  RingBufferAlloc 3.455x 0,000; BlockOnFenceGlobal y BlockUntilNotBusy sin
+  llamadas.
+- GPU en la misma ventana: draw cpu 471 ms/s; lock+scan 153 ms/s (wait 123 ms/s
+  en 33.613 adquisiciones, 3,7 µs); upload 95 ms/s (barrera 87); draw: prim 129,
+  vfetch 136, bindings 54, tex 42; gpubusy ~55 %.
+
+**Lectura**: el hilo de render emite (~41 ms) y luego espera a que el worker de
+GPU vacie el anillo (~39-45 ms en el sondeo de valla). Las dos fases estan
+serializadas: frame ~82 ms con la GPU al 55 %. Palancas: bajar el draw cpu del
+worker (lock+scan ~13 ms/frame, upload ~8 ms/frame, prim/vfetch) o solapar
+emision y GPU.
