@@ -634,30 +634,51 @@ extern "C" uint64_t g_loop_hits[12] = {};
 
 // Perfil de las llamadas virtuales del bucle loc_822C24E0 (822C1FA8): destino y ns.
 
-// ── Muestreo de PC a nivel de instruccion (SIGPROF ~1 kHz) ──────────────────
+// ── Muestreo de PC a nivel de instruccion (SIGPROF ~1 kHz) con mapa de modulos ──
 #include <signal.h>
 #include <sys/time.h>
 #include <ucontext.h>
 #include <dlfcn.h>
-static uint64_t g_pc_base = 0;
 static const int kPcN = 4096;
-static uint32_t g_pc_off[kPcN];
+static uint64_t g_pc_key[kPcN];
 static uint32_t g_pc_cnt[kPcN];
+static struct { uint64_t start, end; char name[28]; } g_mods[32];
+static int g_mods_n = 0;
+static void mcla_pc_maps() {
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return;
+    char line[512];
+    g_mods_n = 0;
+    while (fgets(line, sizeof(line), f) && g_mods_n < 32) {
+        uint64_t a = 0, b = 0;
+        char perms[8] = {}, nm[256] = {};
+        if (sscanf(line, "%llx-%llx %7s %*s %*s %*s %255s", (unsigned long long*)&a,
+                   (unsigned long long*)&b, perms, nm) < 3) continue;
+        if (perms[2] != 'x') continue;              // solo ejecutables
+        const char* base = strrchr(nm, '/');
+        base = base ? base + 1 : nm;
+        int dup = 0;
+        for (int k = 0; k < g_mods_n; ++k)
+            if (!strcmp(g_mods[k].name, base)) { if (b > g_mods[k].end) g_mods[k].end = b; dup = 1; break; }
+        if (dup) continue;
+        g_mods[g_mods_n].start = a; g_mods[g_mods_n].end = b;
+        snprintf(g_mods[g_mods_n].name, sizeof(g_mods[g_mods_n].name), "%s", base);
+        ++g_mods_n;
+    }
+    fclose(f);
+}
 static void mcla_pc_sig(int, siginfo_t*, void* uc) {
     const uint64_t pc = (uint64_t)((ucontext_t*)uc)->uc_mcontext.pc;
-    if (!g_pc_base || pc < g_pc_base) return;
-    const uint32_t off = (uint32_t)(pc - g_pc_base);
-    uint32_t h = (off * 2654435761u) & (kPcN - 1);
+    uint32_t h = (uint32_t)((pc * 2654435761ull) >> 32) & (kPcN - 1);
     for (int i = 0; i < 32; ++i) {
         const uint32_t j = (h + i) & (kPcN - 1);
-        if (g_pc_off[j] == off) { ++g_pc_cnt[j]; return; }
-        if (!g_pc_off[j]) { g_pc_off[j] = off; g_pc_cnt[j] = 1; return; }
+        if (g_pc_key[j] == pc) { ++g_pc_cnt[j]; return; }
+        if (!g_pc_key[j]) { g_pc_key[j] = pc; g_pc_cnt[j] = 1; return; }
     }
 }
 static void mcla_pc_init() __attribute__((constructor));
 static void mcla_pc_init() {
-    Dl_info di;
-    if (dladdr((void*)&mcla_pc_init, &di)) g_pc_base = (uint64_t)di.dli_fbase;
+    mcla_pc_maps();
     struct sigaction sa = {};
     sa.sa_sigaction = mcla_pc_sig;
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
@@ -668,19 +689,21 @@ static void mcla_pc_init() {
 }
 static void mcla_pc_dump() {
     char buf[700] = {}; int o = 0; uint64_t tot = 0;
-    for (int i = 0; i < kPcN; ++i) if (g_pc_off[i]) tot += g_pc_cnt[i];
+    for (int i = 0; i < kPcN; ++i) if (g_pc_key[i]) tot += g_pc_cnt[i];
     for (int k = 0; k < 8; ++k) {
         int best = -1;
-        for (int i = 0; i < kPcN; ++i) if (g_pc_off[i] && (best < 0 || g_pc_cnt[i] > g_pc_cnt[best])) best = i;
+        for (int i = 0; i < kPcN; ++i) if (g_pc_key[i] && (best < 0 || g_pc_cnt[i] > g_pc_cnt[best])) best = i;
         if (best < 0 || !g_pc_cnt[best]) break;
-        o += snprintf(buf + o, sizeof(buf) - o, "%d)0x%x %u %.1f%% | ", k+1, g_pc_off[best], g_pc_cnt[best],
-                      tot ? 100.0 * g_pc_cnt[best] / tot : 0.0);
-        g_pc_off[best] = 0; g_pc_cnt[best] = 0;
+        const char* mn = "?"; uint64_t off = g_pc_key[best];
+        for (int m = 0; m < g_mods_n; ++m)
+            if (g_pc_key[best] >= g_mods[m].start && g_pc_key[best] < g_mods[m].end) { mn = g_mods[m].name; off = g_pc_key[best] - g_mods[m].start; break; }
+        o += snprintf(buf + o, sizeof(buf) - o, "%d)%s+0x%llx %u %.1f%% | ", k+1, mn,
+                      (unsigned long long)off, g_pc_cnt[best], tot ? 100.0 * g_pc_cnt[best] / tot : 0.0);
+        g_pc_key[best] = 0; g_pc_cnt[best] = 0;
     }
-    SDL_Log("[MCLA_PC] base=0x%llx total=%llu %s", (unsigned long long)g_pc_base, (unsigned long long)tot, buf);
-    for (int i = 0; i < kPcN; ++i) { g_pc_off[i] = 0; g_pc_cnt[i] = 0; }
+    SDL_Log("[MCLA_PC] total=%llu %s", (unsigned long long)tot, buf);
+    for (int i = 0; i < kPcN; ++i) { g_pc_key[i] = 0; g_pc_cnt[i] = 0; }
 }
-
 struct MclaIndirectStat { uint32_t target; uint64_t ns; uint32_t count; };
 static MclaIndirectStat g_indirect[256] = {};  // reparto agregado por destino
 extern "C" uint64_t MclaNowNs() {
