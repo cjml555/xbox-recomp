@@ -1002,3 +1002,8 @@ con MaybeYield en vez de nanosleep. Banco: tick 39 ms (vs 35), 21 ticks/2 s (vs
 22), reloj 1000; MCLA_PC nanosleep 2.8% (vs 3.1), syscall 7.6% (vs 6.6). Neutro
 o algo peor: el nanosleep no venia de ahi (o el giro calienta). Candidato a
 revertir si no se quiere mantener.
+
+## 46. Revertido el cambio de Sleep (26 dic)
+
+Revertido el Sleep <50 us (quedaba neutro/peor); se mantiene MaybeYield con
+YIELD de ARM64. Banco tras revertir: tick 35 ms, 22,5 ticks/2 s, reloj 1002.
