@@ -1527,3 +1527,24 @@ Medido en banco (medianas de ~40 ventanas):
 - Ojo: el protect por llamada baja de 88-130 us a 36-38 us (no es solo
   temperatura) y el memcpy sube 10 → 27 ms/s. Se activa con
   `cvar_overrides: ["shared_memory_page_size_log2=16"]`.
+
+## 77. Barrido de granularidad de pagina (12-16): optimo 16 KB (14) — deep24-31
+
+Barrido en banco (medianas de ~40 ventanas; temp 50-56 C; 1-2 rondas por valor):
+
+| log2 | pagina | draw cpu (ms/s) | protect (ms/s, us/u) | upload (memcpy) | ticks |
+|---|---|---|---|---|---|
+| 12 (host) | 4 KB | 425-455 (5 rondas) | 77-91 (88-130) | 114-126 (8-10) | 23-24,5 |
+| 13 | 8 KB | 330,9 (56 C) | 38,8 (853; 45,5) | 57 (3) | 25 |
+| **14** | **16 KB** | **293,0 / 294,8** | **34-38 (689-743; 50-52)** | **55-64 (5-7)** | **25 (26 en 6 ventanas)** |
+| 15 | 32 KB | 321,2 / 323,4 | 32 (863-876; 37) | 66-68 (12-13) | 24 |
+| 16 | 64 KB | 388,3 / 393,0 | 36,4-36,9 (925-1000; 36-38) | 91-95 (26-27) | 23 |
+
+Lectura: con 4 KB el coste es el mprotect de cada subida (88-130 us); con
+paginas mayores baja a 37-52 us. A partir de 32-64 KB el memcpy y el trafico
+subido por subida (32-64 KB, 50-60 MB/s) pasan factura y el draw cpu vuelve a
+subir. **Optimo 16 KB (log2 14)**: draw cpu ~-35 % frente a 4 KB y ticks 25
+frente a 23-24,5. Capturas de deep24 (64 KB), deep27 (32 KB) y deep29 (16 KB)
+correctas. Ademas, con 14 el `lock+scan` baja a 17-19 ms/s y la espera del
+candado a ~10 (base 24-28). El default del cvar pasa a **14** (0 o 12 =
+pagina del host); verificado con deep32 sin override.
