@@ -2073,3 +2073,27 @@ termina el cuadro enviado).
 Siguiente intento: envío intermedio (`vulkan_mid_frame_submit_us`) ahora que con
 await el mutex de la cola no estorba (`acq` 0): que la GPU empiece durante la
 emision. au11 = await + mid_frame_submit_us=6000 (+4 en vuelo).
+
+## 90. au11 (await + envio intermedio) y la GPU al 99 %: el muro es la GPU
+
+au11 = `vulkan_present_await_fence=1` + `vulkan_mid_frame_submit_us=6000` (con
+4 en vuelo): submits 73-79/s, envios intermedios 47-54/s que cuestan 45-47 ms/s
+(`acq` 0.1, `execute` 67, `reset+begin` 14-16), present 0.6 ms, presentaciones
+5,0/s (refresh 360 por 120 presents; gap 238 ms). fps **13,0**, tick 42,3,
+fence waits 13/s 517-552 ms/s (~40 ms por cuadro), draw cpu 836-845 ms/s.
+
+Y la lectura directa de la GPU (app en marcha, `su -c`):
+
+- `/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage` = **99 %**
+- `gpubusy` = 1013504 1014093 (casi todos los ciclos ocupados)
+- `clock_mhz` = 676 = `max_clock_mhz` (frecuencia maxima), temp 48,2 C
+
+Conclusion: el fps esta clavado en 13,0 en todas las corridas (au7-au11) porque
+**la GPU esta al 99 % a frecuencia maxima**. Todo lo que se ha tocado del lado
+CPU/presentacion (menos presentaciones, quitar el mutex de la cola, esperar la
+valla, 4 cuadros en vuelo, envios intermedios) quita espera pero no sube el fps:
+la GPU es el cuello. Para subir el fps hay que **reducir el trabajo de GPU por
+cuadro** (draws, pases, resolves, volcados, subidas de textura, ancho de banda),
+no la emision ni la presentacion.
+
+kMaxFramesInFlight vuelve a 3 (el 4 no dio nada en la ruta normal).
