@@ -1865,3 +1865,43 @@ recompilado.
   peticiones.
 - La instrumentacion pesa: 1 M de clock_gettime/s (~30 ms/s de CPU) y sigue
   habiendo log de trazas de audio (91 lineas/s en la ventana).
+## 85. Audio y trazas: ni el log de audio ni el mapa de senales son el nucleo (28 dic)
+
+Sospecha del §84: dos hilos de audio ~1 nucleo y la instrumentacion (logs de
+`MCLA_AudioTrace`/`VoiceTrace` ~90 lineas/s; wrapper de senales `821C9108` con
+`TicTid()` = `syscall(SYS_gettid)` + mutex global + `std::map` por llamada).
+
+Cambios en `m3-android/app/jni/src/game_hooks.cpp`:
+- `mcla_audio_trace` (bool, default false): gatea todos los logs AudioTrace /
+  VoiceTrace / WaitTrace (antes siempre encendidos).
+- `mcla_signal_trace` (bool, default false): el mapa `MCLA_Signals2s` que hacia
+  `TicTid()`+mutex+mapa **en cada senal** (aunque dejaba de imprimir a los 50 s)
+  queda detras de la cvar; con ella en 0 el wrapper solo llama y vuelve.
+- Muestreador de PC: `tid` por muestra, linea `MCLA_PCtid` con el reparto por
+  hilo, top-12 por ventana y `lr=` (quien llamo a ese PC) por entrada.
+
+Corridas (banco, las tres a 12,5 fps = 25 ticks/2 s):
+
+| corrida | overrides | temp | tick ms | draw cpu | draws/frame | audio1 %CPU | audio2 %CPU |
+|---|---|---|---|---|---|---|---|
+| au0 | audio_trace=0 | 46.5/49.2 | 36.9 | 380 | 1387 | (solo reparto) | (solo reparto) |
+| au1 | audio_trace=1 | 46.8/49.5 | 38.8 | 386 | 1354 | 58.0 | 27.8 |
+| au2 | ambas 0 | 49.5/50.9 | 30.1 | 373 | 1356 | 63.7 | 36.6 |
+
+- **Trazas de audio:** au1 escribio 3436 lineas de trace en la ventana y au0
+  ninguna; ni el frame ni los hilos se movieron. No son el coste.
+- **Mapa de senales:** en au2 (apagado) los hilos de audio siguen ~100 % de un
+  nucleo (63.7 + 36.6): tampoco era el.
+- **De donde sale el nucleo de audio:** CPU por hilo en au2 -> audio1 user 87 % /
+  sys 13 %, audio2 user 87 / sys 13. El grueso es tiempo de USUARIO: el codigo
+  recompilado del motor XAudio del juego, repartido en miles de funciones (por
+  eso no sale en el top-12). El 13 % de sys es el futex wake: el PC caliente del
+  hilo es `libc __futex_wake_ex` -> `syscall` (LR en `__futex_wake_ex+0x50`), lo
+  que hace `std::condition_variable::notify_all` dentro de
+  `rex::thread::Event::Signal` (`PosixCondition<Event>::Signal`, tras
+  `XEvent::Set`) cada vez que el guest senaliza.
+- La caida de tick de au2 (30.1, el mejor de los tres con 5 grados mas) no se
+  atribuye con una sola corrida: los ticks/2 s son 25 en las tres y los
+  draws/frame de au1/au2 son iguales; queda como duda a repetir.
+- Conclusion: el nucleo de audio es la mezcla del propio juego; la
+  instrumentacion no pesaba. Las dos cvars se quedan en 0 por defecto.

@@ -79,6 +79,15 @@ REXCVAR_DEFINE_BOOL(mcla_ambient_probe, false, "MCLA",
 REXCVAR_DEFINE_UINT32(mcla_ambient_density_pct, 100, "MCLA",
                       "Densidad ambiental en porcentaje (100 = la del juego)");
 
+// Trazas de audio (MCLA_AudioTrace / MCLA_VoiceTrace / MCLA_WaitTrace):
+// apagadas por defecto; con la cvar en 1 salen los logs de siempre.
+REXCVAR_DEFINE_BOOL(mcla_audio_trace, false, "MCLA",
+                    "Logs de traza del motor de audio y esperas (MCLA_AudioTrace/VoiceTrace)");
+static bool MclaAudioTraceOn() { return REXCVAR_GET(mcla_audio_trace); }
+// Mapa de senales por hilo/handle (MCLA_Signals2s): caro por llamada, apagado.
+REXCVAR_DEFINE_BOOL(mcla_signal_trace, false, "MCLA",
+                    "Recuento por hilo/handle de rex_sub_821C9108 (candado + mapa + gettid por llamada)");
+
 // Logs each stub hook name at most once. Stub hooks are called from the guest
 // hot path (sometimes every frame); a plain SDL_Log here floods logcat and
 // hides real diagnostics. This keeps a one-line "stub installed" trace per hook.
@@ -845,11 +854,18 @@ extern "C" uint64_t g_loop_hits[12] = {};
 // ── Muestreo de PC a nivel de instruccion (SIGPROF ~1 kHz) con mapa de modulos ──
 #include <signal.h>
 #include <sys/time.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <ucontext.h>
 #include <dlfcn.h>
 static const int kPcN = 4096;
 static uint64_t g_pc_key[kPcN];
+static uint32_t g_pc_tid[kPcN];
 static uint32_t g_pc_cnt[kPcN];
+static uint64_t g_pc_lr[kPcN];  // LR de la primera muestra de ese PC (quien llamo)
+// Reparto de muestras por hilo (tid, cuenta); para saber que hilo consume la CPU.
+static uint32_t g_tid_key[256];
+static uint32_t g_tid_cnt[256];
 static struct { uint64_t start, end; char name[28]; } g_mods[256];
 static int g_mods_n = 0;
 static void mcla_pc_maps() {
@@ -877,11 +893,17 @@ static void mcla_pc_maps() {
 }
 static void mcla_pc_sig(int, siginfo_t*, void* uc) {
     const uint64_t pc = (uint64_t)((ucontext_t*)uc)->uc_mcontext.pc;
+    const uint64_t lr = (uint64_t)((ucontext_t*)uc)->uc_mcontext.regs[30];
+    const uint32_t tid = uint32_t(syscall(SYS_gettid));
+    for (int t = 0; t < 256; ++t) {
+        if (g_tid_key[t] == tid) { ++g_tid_cnt[t]; break; }
+        if (!g_tid_key[t]) { g_tid_key[t] = tid; g_tid_cnt[t] = 1; break; }
+    }
     uint32_t h = (uint32_t)((pc * 2654435761ull) >> 32) & (kPcN - 1);
     for (int i = 0; i < 32; ++i) {
         const uint32_t j = (h + i) & (kPcN - 1);
-        if (g_pc_key[j] == pc) { ++g_pc_cnt[j]; return; }
-        if (!g_pc_key[j]) { g_pc_key[j] = pc; g_pc_cnt[j] = 1; return; }
+        if (g_pc_key[j] == pc && g_pc_tid[j] == tid) { ++g_pc_cnt[j]; return; }
+        if (!g_pc_key[j]) { g_pc_key[j] = pc; g_pc_tid[j] = tid; g_pc_lr[j] = lr; g_pc_cnt[j] = 1; return; }
     }
 }
 static void mcla_pc_init() __attribute__((constructor));
@@ -896,21 +918,36 @@ static void mcla_pc_init() {
     setitimer(ITIMER_PROF, &it, nullptr);
 }
 static void mcla_pc_dump() {
-    char buf[700] = {}; int o = 0; uint64_t tot = 0;
+    char buf[2000] = {}; int o = 0; uint64_t tot = 0;
     for (int i = 0; i < kPcN; ++i) if (g_pc_key[i]) tot += g_pc_cnt[i];
-    for (int k = 0; k < 8; ++k) {
+    for (int k = 0; k < 12; ++k) {
         int best = -1;
         for (int i = 0; i < kPcN; ++i) if (g_pc_key[i] && (best < 0 || g_pc_cnt[i] > g_pc_cnt[best])) best = i;
         if (best < 0 || !g_pc_cnt[best]) break;
         const char* mn = "?"; uint64_t off = g_pc_key[best];
         for (int m = 0; m < g_mods_n; ++m)
             if (g_pc_key[best] >= g_mods[m].start && g_pc_key[best] < g_mods[m].end) { mn = g_mods[m].name; off = g_pc_key[best] - g_mods[m].start; break; }
-        o += snprintf(buf + o, sizeof(buf) - o, "%d)%s+0x%llx %u %.1f%% | ", k+1, mn,
-                      (unsigned long long)off, g_pc_cnt[best], tot ? 100.0 * g_pc_cnt[best] / tot : 0.0);
-        g_pc_key[best] = 0; g_pc_cnt[best] = 0;
+        const char* lrmn = "?"; uint64_t lroff = g_pc_lr[best];
+        for (int m = 0; m < g_mods_n; ++m)
+            if (g_pc_lr[best] >= g_mods[m].start && g_pc_lr[best] < g_mods[m].end) { lrmn = g_mods[m].name; lroff = g_pc_lr[best] - g_mods[m].start; break; }
+        o += snprintf(buf + o, sizeof(buf) - o, "%d)%s+0x%llx t%u %u %.1f%% lr=%s+0x%llx | ", k+1, mn,
+                      (unsigned long long)off, g_pc_tid[best], g_pc_cnt[best], tot ? 100.0 * g_pc_cnt[best] / tot : 0.0,
+                      lrmn, (unsigned long long)lroff);
+        g_pc_key[best] = 0; g_pc_cnt[best] = 0; g_pc_tid[best] = 0; g_pc_lr[best] = 0;
     }
     SDL_Log("[MCLA_PC] total=%llu %s", (unsigned long long)tot, buf);
-    for (int i = 0; i < kPcN; ++i) { g_pc_key[i] = 0; g_pc_cnt[i] = 0; }
+    char tbuf[600] = {}; int to = 0;
+    for (int k = 0; k < 8; ++k) {
+        int best = -1;
+        for (int t = 0; t < 256; ++t) if (g_tid_key[t] && (best < 0 || g_tid_cnt[t] > g_tid_cnt[best])) best = t;
+        if (best < 0 || !g_tid_cnt[best]) break;
+        to += snprintf(tbuf + to, sizeof(tbuf) - to, "%u:%u %.1f%% | ", g_tid_key[best], g_tid_cnt[best],
+                       tot ? 100.0 * g_tid_cnt[best] / tot : 0.0);
+        g_tid_key[best] = 0; g_tid_cnt[best] = 0;
+    }
+    SDL_Log("[MCLA_PCtid] %s", tbuf);
+    for (int i = 0; i < kPcN; ++i) { g_pc_key[i] = 0; g_pc_cnt[i] = 0; g_pc_tid[i] = 0; g_pc_lr[i] = 0; }
+    for (int t = 0; t < 256; ++t) { g_tid_key[t] = 0; g_tid_cnt[t] = 0; }
 }
 struct MclaIndirectStat { uint32_t target; uint64_t ns; uint32_t count; };
 static MclaIndirectStat g_indirect[256] = {};  // reparto agregado por destino
@@ -1051,7 +1088,10 @@ extern "C" void __imp__rex_sub_821C9108(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_821C9108(PPCContext& ctx, uint8_t* base) {
     const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
     __imp__rex_sub_821C9108(ctx, base);
-    if (obj == 0) return;
+    // Mapa productor/consumidor (MCLA_Signals2s). Ojo: era caro por llamada
+    // (candado global + std::map + gettid por syscall en cada senal) y lo
+    // pagaba el hilo que mas senaliza, el de audio; ahora va tras cvar (apagado).
+    if (!REXCVAR_GET(mcla_signal_trace) || obj == 0) return;
     // Mapa productor/consumidor: quién señaliza qué handle y a qué ritmo. El
     // resumen sale cada 2 s, ordenado por número de señales.
     static std::mutex m;
@@ -1172,7 +1212,7 @@ extern "C" void __imp__rex_sub_82135DC0(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_82135DC0(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
     const uint32_t call_no = ++n;
-    const bool log = (call_no <= 40 || (call_no % 200) == 0);
+    const bool log = MclaAudioTraceOn() && (call_no <= 40 || (call_no % 200) == 0);
     if (log) {
         SDL_Log("[MCLA_WaitTrace] 35DC0 #%u handle=0x%08X alertable=%u lr=0x%08X r6=0x%08X",
                 call_no, static_cast<uint32_t>(ctx.r3.u32),
@@ -1192,7 +1232,7 @@ extern "C" void rex_sub_82135DC0(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823ECA40(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823ECA40(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    const bool log = (++n <= 4 || (n % 1000) == 0);
+    const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 4 || (cn % 1000) == 0);
     if (log) {
         const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
         uint32_t iface = 0, vt = 0, slot = 0;
@@ -1243,7 +1283,7 @@ extern "C" void rex_sub_823ECA40(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823F6B78(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823F6B78(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    const bool log = (++n <= 4 || (n % 1000) == 0);
+    const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 4 || (cn % 1000) == 0);
     uint32_t obj = 0, vt = 0, s72 = 0, s84 = 0, cb = 0, cbarg = 0;
     if (log) {
         obj = static_cast<uint32_t>(ctx.r3.u32);
@@ -1284,7 +1324,7 @@ extern "C" void MclaTraceIndirect(uint32_t target) {
     // log only the targets we actually care about plus a few unknowns for
     // discovery, otherwise logcat wraps before the XMA events are readable.
     const bool first_few = seen.emplace(target).second && seen.size() <= 12;
-    if (name[0] || first_few) {
+    if (MclaAudioTraceOn() && (name[0] || first_few)) {
         SDL_Log("[MCLA_AudioTrace] indirect #%u target=0x%08X %s", call_no, target, name);
     }
 }
@@ -1295,7 +1335,7 @@ extern "C" void MclaTraceIndirect(uint32_t target) {
 extern "C" void __imp__Func_823F6EF8(PPCContext& ctx, uint8_t* base);
 extern "C" void Func_823F6EF8(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    if (++n <= 8 || (n % 10000) == 0) {
+    ++n; if (MclaAudioTraceOn() && (n <= 8 || (n % 10000) == 0)) {
         const uint32_t obj = static_cast<uint32_t>(ctx.r3.u64);
         const uint32_t idx = ctx.r4.u32 & 0xFF;
         const uint32_t count = mcla::IsGuestPtr(obj) ? mcla::ReadGuestU8(obj + 60) : 0;
@@ -1326,7 +1366,7 @@ extern "C" void Func_823F6EF8(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823EC8C8(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823EC8C8(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    const bool log = (++n <= 3);
+    const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 3);
     if (log) {
         // 0x828CD9BC holds the audio-engine object pointer (see the mixer
         // prologue: lwz r11,-9796(r31) with r31=0x828D0000).
@@ -1349,7 +1389,7 @@ extern "C" void rex_sub_823EC8C8(PPCContext& ctx, uint8_t* base) {
         if (mcla::IsGuestPtr(obj)) mcla::WriteGuestBE32(obj + 300, 1u);
     }
     __imp__rex_sub_823EC8C8(ctx, base);
-    SDL_Log("[MCLA_AudioTrace] mixer thread EXITED #%u ret=0x%08X",
+    if (MclaAudioTraceOn()) SDL_Log("[MCLA_AudioTrace] mixer thread EXITED #%u ret=0x%08X",
             n, static_cast<uint32_t>(ctx.r3.u32));
 }
 
@@ -1358,7 +1398,7 @@ extern "C" void rex_sub_823EC8C8(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823EC160(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823EC160(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    const bool log = (++n <= 4 || (n % 1000) == 0);
+    const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 4 || (cn % 1000) == 0);
     if (log) {
         const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
         uint32_t voices = 0, list = 0;
@@ -1378,7 +1418,7 @@ extern "C" void rex_sub_823EC160(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823EDF00(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823EDF00(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    const bool log = (++n <= 8 || (n % 100) == 0);
+    const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 8 || (cn % 100) == 0);
     const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
     if (log) {
         const uint32_t flags = mcla::IsGuestPtr(obj) ? mcla::ReadGuestBE32(obj + 4) : 0;
@@ -1400,7 +1440,7 @@ extern "C" void rex_sub_823EDF00(PPCContext& ctx, uint8_t* base) {
     extern "C" void fn(PPCContext& ctx, uint8_t* base) {                             \
         static uint32_t n = 0;                                                       \
         const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);                      \
-        const bool log = (++n <= 5 || (n % 500) == 0);                               \
+        const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 5 || (cn % 500) == 0);                               \
         if (log) SDL_Log("[MCLA_VoiceTrace] %s #%u r3=0x%08X", label, n,              \
                          static_cast<uint32_t>(ctx.r3.u32));                         \
         __imp__##fn(ctx, base);                                                      \
@@ -1419,7 +1459,7 @@ MCLA_VOICE_WRAPPER(sub_823FB840, "thunk_40")
 extern "C" void __imp__rex_sub_823EDCD8(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823EDCD8(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    const bool log = (++n <= 3 || n % 50 == 0);
+    const uint32_t cn = ++n; const bool log = MclaAudioTraceOn() && (cn <= 3 || cn % 50 == 0);
     const uint32_t obj = static_cast<uint32_t>(ctx.r3.u32);
     ArmVoiceFlagWatch(obj + 4, "create_context");
     const uint32_t flags_before = mcla::IsGuestPtr(obj) ? mcla::ReadGuestBE32(obj + 4) : 0;
@@ -1433,7 +1473,7 @@ extern "C" void rex_sub_823EDCD8(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823EE050(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823EE050(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    if (++n <= 3 || n % 50 == 0)
+    ++n; if (MclaAudioTraceOn() && (n <= 3 || n % 50 == 0))
         SDL_Log("[MCLA_VoiceTrace] xma_kick #%u arg=0x%08llX", n,
                 static_cast<unsigned long long>(ctx.r3.u64));
     __imp__rex_sub_823EE050(ctx, base);
@@ -1441,7 +1481,7 @@ extern "C" void rex_sub_823EE050(PPCContext& ctx, uint8_t* base) {
 extern "C" void __imp__rex_sub_823FB5B8(PPCContext& ctx, uint8_t* base);
 extern "C" void rex_sub_823FB5B8(PPCContext& ctx, uint8_t* base) {
     static uint32_t n = 0;
-    if (++n <= 3 || n % 50 == 0)
+    ++n; if (MclaAudioTraceOn() && (n <= 3 || n % 50 == 0))
         SDL_Log("[MCLA_VoiceTrace] voice_enable #%u obj=0x%08llX", n,
                 static_cast<unsigned long long>(ctx.r3.u64));
     __imp__rex_sub_823FB5B8(ctx, base);
@@ -2799,7 +2839,7 @@ void MCLA_LogVoiceFlagStore(rex::ppc::Register& r9, rex::ppc::Register& r10) {
     static uint32_t n = 0;
     auto* thread = rex::runtime::ThreadState::Get();
     const uint32_t lr = thread ? static_cast<uint32_t>(thread->context()->lr) : 0;
-    if (++n <= 40 || (n % 200) == 0) {
+    ++n; if (MclaAudioTraceOn() && (n <= 40 || (n % 200) == 0)) {
         SDL_Log("[MCLA_StoreHook] #%u addr=0x%08X val=0x%08X lr=0x%08X", n,
                 static_cast<uint32_t>(r9.u32 + 4), static_cast<uint32_t>(r10.u32), lr);
     }
@@ -2880,7 +2920,7 @@ static void LogAudioRegs(const char* tag) {
 // told to stop instead of rendering.
 void MCLA_Audio_WaitResult(rex::ppc::Register& r3, rex::ppc::Register& r29) {
     static uint32_t n = 0;
-    if (++n <= 12 || n % 200 == 0) {
+    ++n; if (MclaAudioTraceOn() && (n <= 12 || n % 200 == 0)) {
         SDL_Log("[MCLA_AudioTrace] ec40 wait ret=0x%08X r29=%u",
                 static_cast<uint32_t>(r3.u32),
                 static_cast<uint32_t>(r29.u32));
@@ -2895,7 +2935,7 @@ void MCLA_Audio_MixerWait(rex::ppc::Register& r3, rex::ppc::Register& r29) {
     ++n;
     static uint32_t first_ret = static_cast<uint32_t>(r3.u32);
     if (n == 1) first_ret = static_cast<uint32_t>(r3.u32);
-    if (n <= 4 || n % 500 == 0) {
+    if (MclaAudioTraceOn() && (n <= 4 || n % 500 == 0)) {
         const auto now = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(now - last).count();
         last = now;
@@ -2908,7 +2948,7 @@ void MCLA_Audio_MixerWait(rex::ppc::Register& r3, rex::ppc::Register& r29) {
 
 void MCLA_Audio_BankError(rex::ppc::Register& r4, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 8 || n % 50 == 0) {
+    ++n; if (MclaAudioTraceOn() && (n <= 8 || n % 50 == 0)) {
         LogAudioRegs("BankError");
         SDL_Log("[MCLA_AudioTrace] BankError id=%u slot_handle=0x%08X",
                 BankIdFromSlot(r31.u64), BankHandleFromSlot(r31.u64));
@@ -2921,7 +2961,7 @@ void MCLA_Audio_BankError(rex::ppc::Register& r4, rex::ppc::Register& r31) {
 // "Sfx/<BANK>" path into the guest stack buffer at r1+96.
 void MCLA_Audio_BankErrorPost(rex::ppc::Register& r1, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 8 || n % 50 == 0) {
+    ++n; if (MclaAudioTraceOn() && (n <= 8 || n % 50 == 0)) {
         SDL_Log("[MCLA_AudioTrace] BankErrorPost id=%u slot_handle=0x%08X buf=0x%08X",
                 BankIdFromSlot(r31.u64), BankHandleFromSlot(r31.u64),
                 static_cast<uint32_t>(r1.u32 + 96));
@@ -2931,7 +2971,7 @@ void MCLA_Audio_BankErrorPost(rex::ppc::Register& r1, rex::ppc::Register& r31) {
 
 void MCLA_Audio_BankOpened(rex::ppc::Register& r3, rex::ppc::Register& r31) {
     static uint32_t n = 0;
-    if (++n <= 8 || n % 50 == 0) {
+    ++n; if (MclaAudioTraceOn() && (n <= 8 || n % 50 == 0)) {
         LogAudioRegs("BankOpened");
         SDL_Log("[MCLA_AudioTrace] BankOpened id=%u handle=0x%08llX",
                 BankIdFromSlot(r31.u64), static_cast<unsigned long long>(r3.u64));
