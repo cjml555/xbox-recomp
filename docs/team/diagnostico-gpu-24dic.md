@@ -1592,3 +1592,41 @@ Conclusion: es un fallo del driver Adreno 710 en push descriptors, no de la
 puesta en marcha; **revertida** la ruta (command_processor/deferred back to
 b0a7dbb) y se conserva solo la sonda informativa. Verificado que tras el revert
 la carga del mundo termina y entra en el mundo (9954 draws/s de 9954).
+
+## 79. Envio intermedio de submission (`vulkan_mid_frame_submit_us`): hipotesis y estado (27 dic, deep39)
+
+**Que se midio antes de tocar nada.** El log de `submits` dice que el frame
+entero viaja en **una sola submission**: 25 subidas/s a 12,5 ticks/s (deep32,
+dos por frame) y 10,5/s a 5,5 ticks/s (27 dic, una por frame). Como el trabajo
+de Vulkan no llega a la GPU hasta `vkQueueSubmit` (que ocurre al cerrar la
+submission, en `D3DDevice_Swap`), la GPU se queda quieta durante toda la fase de
+emision del guest (~41 ms) y luego el hilo de render espera la valla (~39-45 ms);
+con `gpubusy` al 55 % y la CPU a 1,4/8, el frame es serializacion, no saturacion.
+
+**Cambio (cvar, sin tocar la ruta por defecto).**
+`vulkan_mid_frame_submit_us` (default **0** = comportamiento de siempre) en
+`rexglue-sdk/src/graphics/vulkan/command_processor.cpp`: al principio de
+`IssueDraw`, si han pasado N us desde el ultimo cierre y
+`CanEndSubmissionImmediately()`, se cierra la submission con `EndSubmission(false)`
+(el frame sigue abierto) y se reabre con `BeginSubmission(true)`. Contadores
+nuevos en la linea `GPU rate`: `envios intermedios N/s de M/s intentos` (M cuenta
+tambien los que no se pudieron cerrar por scratch/pipeline en curso).
+
+**Que se espera.** Que la GPU empiece con lo ya traducido mientras la CPU sigue
+emitiendo: el frame pasaria de (emision + espera) a max(emision, GPU) + cola, y
+la espera de la valla bajaría. Si los `intentos/s` salen a 0, la palanca no
+existe (no hay submission abierta en el punto de comprobacion) y se revierte.
+
+**Estado.** Implementado y compilado (`librexgpu-xenos.so` con la cadena nueva
+verificada con `strings`), APK debug instalado en el telefono. **Pendiente de
+medir**: el dispositivo dejo de enumerar en USB tras un reinicio (ver abajo), asi
+que no hay corridas del banco con la cvar ni con la base.
+
+**Aviso de estado del telefono (27 dic, tarde).** El banco de referencia
+(deep29/deep32, 00:47) daba 12,5 ticks/s, tick 39-41 ms, 326 ms/s de draw cpu y
+15,6 us por draw; la corrida de control de hoy (`ms0`, 21:35) da **5,5 ticks/s,
+tick 120 ms, 255 ms/s de draw cpu y 35,7 us por draw** con la misma escena
+(1.302 draws/frame contra 1.546), 34-51 C y MemFree ~125 MB con 1,1 GB de swap en
+uso. La maquina esta ~2,3x mas lenta por draw, no la escena: cualquier A/B de hoy
+hay que leerlo como comparacion relativa entre corridas del mismo dia, no contra
+los numeros de la madrugada.
