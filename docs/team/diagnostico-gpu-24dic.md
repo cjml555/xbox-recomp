@@ -1695,3 +1695,49 @@ Los contadores `GPU pases`, `GPU barreras`, `GPU cierres por origen` y
 `GPU texturas` (nuevo) quedan en el log para seguir esta linea.
 
 
+## 81. Invalidacion de texturas: los watches saltaban por pagina de 16 KB aunque la escritura pisara otros bytes (28 dic)
+
+Punto de partida (tx1): ~500 subidas de textura/s sobre ~230 direcciones
+distintas/s, con 426 resolves/s y ~800-1150 invalidaciones por escritura de la
+CPU/s. Las texturas se marcan obsoletas por watches de `SharedMemory`: cada
+`Texture` vigila su rango base y el de mips (`WatchMemoryRange`), y
+`TextureCache::WatchCallback` lo pasa a obsoleto cuando salta el watch.
+
+**Lo que marcaba de mas.** `FireWatches` comparaba rangos de *pagina* (16 KB con
+`shared_memory_page_size_log2=14`), no de bytes: una escritura de 4 KB del guest
+invalidaba toda textura que compartiera esa pagina de 16 KB aunque sus bytes
+cayeran fuera de lo escrito. Con ~826 invalidaciones/s de ~4 KB de media
+(`GPU invalidaciones: 3.2 MB/s / 826`), es hasta 4x de pagina por escritura. Lo
+mismo en los resolves: `RangeWrittenByGpu(start, length)` conoce los bytes
+exactos que escribe y se perdian al redondear a pagina.
+
+**Cambio.**
+- `WatchRange` guarda `range_start`/`range_end` (bytes exactos del rango
+  vigilado, que ya son los que lee la carga: `level_data_extent_bytes` /
+  `mips_total_extent_bytes`).
+- `FireWatches(address_first, address_last, ...)` recibe bytes inclusivos; el
+  watch por rango solo salta si los bytes se solapan
+  (`address_first <= range_end && address_last >= range_start`). Los watches
+  globales siguen recibiendo los limites alineados a pagina, como antes.
+- Llamadas: `RangeWrittenByGpu` pasa los bytes exactos que escribe; la
+  invalidacion por fallo de escritura del guest pasa la interseccion de lo
+  escrito (`physical_address_start..last`, 4 KB) con las paginas invalidadas
+  (16 KB, ya ensanchadas por la logica de siempre); `ClearCache`/`ShutdownCommon`
+  pasan el buffer entero.
+- Cvar `shared_memory_watch_exact_bytes` (1 por defecto; 0 = comparacion por
+  pagina de antes, para el A/B).
+
+**Contadores nuevos (linea `GPU watches`):** `P paginas / B bytes | texturas
+obsoletas: G por GPU / C por CPU`. `P` es lo que saltaba con la comparacion
+vieja y `B` lo que salta con la nueva: `P - B` es lo que se deja de marcar. `G`
+(resolve/volcado) y `C` (escritura del guest) dicen de que lado viene la
+invalidacion, que es lo que decidira si la palanca es esta o el agrupamiento de
+pases.
+
+**Estado.** Compilado (`librexgpu-xenos.so` con `GPU watches` y la cvar en
+`strings`), APK debug construido y verificado con `unzip -p ... | strings`. Falta
+la corrida: la maquina se reinicio a las 12:55 y quedo en la pantalla de inicio
+de sesion de lightdm, asi que el ACL de udev del nodo USB del movil quedo para
+`lightdm` y `adb devices` no lista el telefono (no es el movil: `lsusb` lo ve,
+22b8:2e81 con interfaz ADB 255/66). Hay que iniciar sesion en la pantalla fisica
+o reconectar el cable con la sesion de jhon activa.
