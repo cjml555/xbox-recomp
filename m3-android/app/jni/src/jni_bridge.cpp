@@ -813,12 +813,22 @@ void gameThreadMain(std::string assets_dir, std::string files_dir, std::string c
             // Mientras corre el juego no se fuerza: ahí la salida del invitado ya
             // provoca los repintados, y forzarlos hacía que los dos hilos se
             // pelearan por la swapchain (~350 ms de espera).
+            // 28 dic: y además, con el juego corriendo, solo se pinta si el
+            // presentador tiene una petición pendiente (cuadro nuevo del guest a
+            // 12,5 fps, diálogo, cambio de UI). Antes se llamaba en cada vuelta
+            // del bucle —~33/s— porque draw_ui es verdadero siempre (el menú y
+            // el ImGuiDrawer están registrados como UIDrawer); cada pintura
+            // hace un vkQueuePresentKHR que bloquea 25-30 ms con el mutex de la
+            // cola tomado, y el vkQueueSubmit del juego esperaba 15-19 ms por
+            // envío (30-38 ms por frame) cuando solo lo usa a 27/s.
             const bool menu_visible = !mcla::GetMenus().IsGameRunning();
-            const auto paint_start = std::chrono::high_resolution_clock::now();
-            g_presenter->PaintFromUIThread(/*force_paint=*/menu_visible);
-            const auto paint_end = std::chrono::high_resolution_clock::now();
-            g_paint_ms_window.push_back(
-                std::chrono::duration<float, std::milli>(paint_end - paint_start).count());
+            if (menu_visible || g_presenter->HasPendingUIPaintRequest()) {
+                const auto paint_start = std::chrono::high_resolution_clock::now();
+                g_presenter->PaintFromUIThread(/*force_paint=*/menu_visible);
+                const auto paint_end = std::chrono::high_resolution_clock::now();
+                g_paint_ms_window.push_back(
+                    std::chrono::duration<float, std::milli>(paint_end - paint_start).count());
+            }
         }
 
         // Frame-rate cap — PaintFromUIThread may return early if Vulkan swapchain

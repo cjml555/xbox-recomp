@@ -1961,3 +1961,52 @@ el modo elegido se ve en el log `Created WxH swapchain ... presentation mode`).
 
 Estado: sonda en `command_processor.cpp`; cvars `vulkan_mid_frame_submit_us=0`
 por defecto; el hilo de audio (guest) y las trazas ya apagadas (§85).
+## 87. Por que se presentaba a 33/s con el juego a 12,5 fps: el bucle de la app pinta en cada vuelta (28 dic)
+
+Sonda anadida (solo contadores): `g_pres_*` en `src/ui/presenter.cpp` (refresh, req,
+paint, forced, uireq), `g_img_dlg_*` en `imgui_drawer.cpp`, `g_wpaint_*` en
+`window_sdl.cpp` (push, handle, exposed) y el modo de presentacion del swapchain
+(`mode`, `avail`) en `vulkan_presenter.cpp`. Todo sale en la linea
+`VulkanPresenter: present stats ...`.
+
+Corridas (control = config normal del banco):
+
+| corrida | present/s | present avg | refresh / vent | paint / vent | forced | uireq | wpush | whandle | acq ms/s | fps | tick |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| au4 | ~33 | 25-28 ms | 45-48 | 120 | 0 | - | - | - | 398-554 | 12.5 | 30-36 |
+| au5 | ~33 | 27-30 ms | 46-49 | 120 | 0 | 0 | - | - | - | - | - |
+| au6 | ~33 | 25-31 ms | 44-51 | 120 | 0 | 0 | 0 | 0 | - | 12.5 | 34.0 |
+| au7 (arreglo) | **12.6** | 51 ms | 120 | 120 | 0 | 0 | 0 | 0 | 297-471 | **13.0** | 36.1 |
+
+**Causa.** El camino de eventos de pintado de la ventana no se usa en Android:
+`WindowSDL::CreateSurfaceImpl` no obtiene `ANativeWindow` -> `presenter_surface_`
+nulo -> `RequestPaint()` no empuja nada (wpush 0) y `OnPaint` no hace nada
+(whandle 0). Todo el pintado lo dispara el bucle propio de la app en
+`m3-android/app/jni/src/jni_bridge.cpp` (~linea 818), que llamaba a
+`Presenter::PaintFromUIThread(force_paint = menu_visible)` en **cada vuelta**.
+Con el juego corriendo `force_paint = false`, pero `do_paint = force_paint ||
+draw_ui` y `draw_ui = !ui_drawers_.empty()` es verdadero siempre (MenuSystem y
+ImGuiDrawer registrados) -> pintaba y presentaba en cada vuelta (~33/s) aunque el
+guest solo produce 12,5 cuadros/s. Los 48 `req` son los avisos de cuadro nuevo
+(RefreshGuestOutput) pero, al ser nulo `presenter_surface_`, el aviso se pierde
+en `RequestPaint()` y la app pintaba igualmente. `ImGuiDrawer` no participa
+(uireq 0, dlgrepaint 0).
+
+**Modo de presentacion (punto 2).** `avail 10` = MAILBOX + FIFO (sin IMMEDIATE ni
+FIFO_RELAXED); elegido MAILBOX (enum 1). Ya es el mejor disponible; el bloqueo de
+25-30 ms (ahora 51) es `Surface::queueBuffer` del compositor de Android.
+
+**Arreglo (au7).** `Presenter::HasPendingUIPaintRequest()` (expone
+`ui_thread_paint_requested_`); el bucle de la app ahora pinta solo si
+`menu_visible || HasPendingUIPaintRequest()`. Resultado: paint = req = refresh
+= 120 por ventana (1:1, 12,6 presentaciones/s), y el fps 12,5 -> 13,0.
+
+**Por que casi no se nota.** Al presentar solo cuando hay cuadro nuevo, el
+`vkQueuePresentKHR` de cada cuadro se bloquea ~51 ms (antes ~25 ms) esperando a
+que la GPU termine de pintar ese mismo cuadro, y lo hace con el mutex de la cola
+tomado; la ocupacion del mutex pasa de ~82 % (33/s x 25 ms) a ~64 % (12,6/s x
+51 ms) y `acq` sigue en 297-471 ms/s (11-18 ms por submit, 2 submits/frame).
+El cuello ya no es cuantos presents hay, sino que el present bloquee el mutex de
+la cola mientras la GPU trabaja. Frente siguiente: sacar el present del mutex
+compartido (otra cola si existe, o esperar la valla del cuadro antes de
+presentar, o aceptar el riesgo de presentar sin el mutex tras medirlo).
