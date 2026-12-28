@@ -1920,3 +1920,44 @@ C), no a una ganancia. Por hilo, au2b repite lo de au2: render 74.7 %,
 audio1 67.2 % (user 88/sys 12), GPU Commands 64.9 %, main 50.7 %, audio2 39.8 %.
 Conclusion: las dos cvars (audio_trace, signal_trace) se quedan, pero no por
 rendimiento; el fps de este banco no se mueve con ellas.
+## 86. El envio intermedio no es caro por el estado: espera al mutex de la cola del presentador (28 dic)
+
+Rehecho el experimento del §79 con desglose. Cambios solo de sonda en
+`rexglue-sdk/src/graphics/vulkan/command_processor.cpp`: contadores `g_sub_us[8]`
+con el tiempo (us) por tramo de `EndSubmission`/`BeginSubmission` (prep, endpass,
+caches, barreras, reset+begin, execute, acq, begin_sub) y `g_mid_frame_submit_us`
+(total del bloque intermedio). Se imprimen en `GPU envio desglose (ms/s)` y el
+total en la linea `GPU rate`.
+
+Corridas (build con `shared_memory_watch_exact_bytes=1`, trazas apagadas,
+banco estacionario):
+
+| corrida | cvar | temp | tick | draws/frame | draw cpu | submits/s | intermedios/s | acq ms/s |
+|---|---|---|---|---|---|---|---|---|
+| au3 (control) | 0 | 48.5-49.9 | 27.9 | 1543 | 378 | 27 | 0 | **379-479** |
+| mf6d | 6.000 us | 47.8-49.2 | 35.0 | 1347 | 705 | 110 | 84 | **393-465** |
+
+Desglose de `mf6d` (ms/s): acq 393-465 | reset+begin 19 | execute 74-80 | caches 0.4 | begin_sub 0.9
+(el resto: prep 0, endpass 0, barreras 0, vkQueueSubmit 10-13).
+
+**Hallazgo.** El sobrecoste del troceo es **`AcquireQueue`**: el mutex de la cola
+de graficos/computo. El presentador (`VulkanPresenter`, hilo `Thread-2`) hace
+`vkQueuePresentKHR` con ese mutex tomado, y en Android esa llamada se bloquea en
+`Surface::queueBuffer` (present avg 11 ms, max 54, ~49-55 presents/s = ~550 ms/s
+con el mutex en la mano). Resultado: cada `vkQueueSubmit` espera ~5 ms (mf6d,
+84/s) o **~15-19 ms** (au3, 27/s) solo por coger el mutex. En el control sin
+trocear la misma espera es 379-479 ms/s, o sea **30-38 ms por frame**: no es un
+defecto del envio intermedio, es una contencion que ya paga la ruta normal en el
+`vkQueueSubmit` del swap. El `draw cpu` no la incluye porque ocurre en el camino
+de swap, no en `IssueDraw`.
+
+**Siguiente frente (no es solapar la submission, es el present).** Con el mutex
+ocupado ~55 % del tiempo, adelantar la submission no puede ganar. Habria que
+mirar (1) por que el presentador presenta ~50 veces/s con el juego a 12,5 fps
+(quizas EXPOSED/force_paint en el bucle SDL; si se presentara solo cuando hay
+cuadro nuevo, la ocupacion del mutex caeria ~4x) y (2) si el swapchain en
+Android admite MAILBOX/IMMEDIATE (`vulkan_allow_present_mode_*` ya estan a 1;
+el modo elegido se ve en el log `Created WxH swapchain ... presentation mode`).
+
+Estado: sonda en `command_processor.cpp`; cvars `vulkan_mid_frame_submit_us=0`
+por defecto; el hilo de audio (guest) y las trazas ya apagadas (§85).
