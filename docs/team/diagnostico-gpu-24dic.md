@@ -1562,3 +1562,33 @@ frente a 23-24,5. Capturas de deep24 (64 KB), deep27 (32 KB) y deep29 (16 KB)
 correctas. Ademas, con 14 el `lock+scan` baja a 17-19 ms/s y la espera del
 candado a ~10 (base 24-28). El default del cvar pasa a **14** (0 o 12 =
 pagina del host); verificado con deep32 sin override.
+
+## 78. Push descriptors (VK_KHR_push_descriptor): el driver Adreno 710 revienta — revertido
+
+Sonda al crear el device: `Adreno (TM) 710`: `VK_KHR_push_descriptor=true`,
+`VK_EXT_descriptor_buffer=false`, `maxPushDescriptors=32` (extensiones del
+dispositivo: 89).
+
+Se implemento la ruta completa: extension pedida y `vkCmdPushDescriptorSetKHR`
+cargado (device.h + `functions/device_khr_push_descriptor.inc`), layouts de
+texturas con `VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR`, nuevo
+comando `kVkPushDescriptorSetKHR` en el DeferredCommandBuffer (copia profunda de
+los writes + buffer reutilizado en Execute), y en `UpdateBindings` un
+`PushTextureBindings` por escenario (sin set transitorio ni
+`vkUpdateDescriptorSets`; el push enlaza el set a la vez, los bits de
+valido/enlazado se marcan juntos). Tambien se anadio el vaciado de bits de
+enlazado cuando cambia el pipeline layout (`descriptor_sets_kept`).
+
+Resultado: el juego arranca, el menu funciona, pero al cargar el mundo el
+proceso muere con SIGSEGV **dentro del driver**:
+`qglinternal::vkCmdPushDescriptorSetKHR` (stack de libsigchain, App SIGSEGV).
+Probado y descartado:
+- dstSet = handle valido en vez de VK_NULL_HANDLE: igual.
+- Una escritura por binding (descriptorCount=1) en vez de una por tipo: igual.
+- Limitar a <=6 descriptores por push (layouts de mas quedan sin push): aguanta
+  mas (la muerte pasa de ~12 s a ~80 s tras START) pero vuelve a caer en el
+  driver; con 12 descriptores (8 texturas + 4 samplers) cae a la primera.
+Conclusion: es un fallo del driver Adreno 710 en push descriptors, no de la
+puesta en marcha; **revertida** la ruta (command_processor/deferred back to
+b0a7dbb) y se conserva solo la sonda informativa. Verificado que tras el revert
+la carga del mundo termina y entra en el mundo (9954 draws/s de 9954).
