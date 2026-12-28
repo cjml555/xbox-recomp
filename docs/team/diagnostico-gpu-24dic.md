@@ -1741,3 +1741,41 @@ de sesion de lightdm, asi que el ACL de udev del nodo USB del movil quedo para
 `lightdm` y `adb devices` no lista el telefono (no es el movil: `lsusb` lo ve,
 22b8:2e81 con interfaz ADB 255/66). Hay que iniciar sesion en la pantalla fisica
 o reconectar el cable con la sesion de jhon activa.
+## 82. Watches en bytes exactos: gana, pero solo quita el 20 % de las subidas (28 dic)
+
+A/B del §81 en el banco estacionario, mismo punto de aparicion (vista del muro
+con el cartel en las tres), `shared_memory_watch_exact_bytes` 0 (control) contra
+1 (nuevo). Medianas de las ventanas de cada corrida (12 ventanas):
+
+| corrida | cvar | temp | tick ms | draws/frame | pases/s | draw cpu ms/s | subidas tex/s | dir. distintas/s | tex_b | tex_d | obsoletas GPU/CPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ex0m | 0 | 41-42 | 32.3 | 1537 | 1522 | 384.6 | 560 | 230 | 694 | 560 | 550 / 34 |
+| ex0m2 | 0 | 46-47 | 34.3 | 1533 | 1466 | 379.5 | 546 | 223 | 675 | 546 | 533 / 32 |
+| ex1m2 | 1 | 48.5-49.2 | 31.3 | 1527 | 1438 | 383.5 | 439 | 153 | 487 | 439 | 452 / 0 |
+
+Lectura:
+- **La comparacion por bytes poda el 20 % de las invalidaciones de textura**
+  (565 -> 452/s), y **todas las que venian de escritura de la CPU eran falsas**
+  (32-34/s -> 0). Subidas 546 -> 439/s, direcciones distintas 223 -> 153/s,
+  `tex_b` 675 -> 487 y `tex_d` 546 -> 439.
+- En el frame, ganancia pequena: tick 34.3 -> 31.3 ms (contra los 32.3 de ex0m,
+  con 6-7 grados mas aqui), pases 1466 -> 1438, `draw cpu` igual (383 vs 379),
+  25 ticks/2 s en vez de 24. Sin artefactos en la captura.
+- Lo que queda ya no es invalidacion falsa: 452 disparos/s frente a ~472
+  resolves/s es aproximadamente un disparo por resolve (el resolve escribe de
+  verdad en la memoria de la textura y hay que releerla). Para bajar de ahi ya
+  haria falta actualizacion parcial de textura o agrupar los cierres de pase.
+- `GPU watches` con la cvar en 1: ~950 coincidencias de pagina contra ~452 de
+  byte, porque ahora los watches sobreviven a escrituras que no los pisan y se
+  vuelven a comprobar.
+- **Trampa del banco: la vista tarda ~1 min en asentarse tras cargar el mundo.**
+  La primera corrida con cvar 1 (ex1m, muestra tomada 10-20 s despues de
+  `world_ready`) salio con otra camara y 1340 draws/frame (contra 1530); repetida
+  con ~70 s de margen (ex1m2) coincidio con el control. Esperar un minuto en el
+  mundo antes de la ventana.
+- **El arranque en frio tras reiniciar el movil** (bateria a 20 C, CPU baja,
+  `loadavg` ~4.6) alarga la carga del mundo a ~2,5 min y ademas hace que el
+  criterio `world_ready` de `run_bench.sh` (ticks >= 20, draws >= 6000,
+  draw cpu < 600) de un falso positivo durante la pantalla LOADING (se vio tick
+  21-24 y 30-40k draws/s con 3000-4000 draws/frame). Con la app ya en el mundo
+  no pasa: ex0m/ex0m2/ex1m2 dieron 1527-1537 draws/frame.
