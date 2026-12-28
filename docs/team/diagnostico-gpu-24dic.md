@@ -2010,3 +2010,40 @@ El cuello ya no es cuantos presents hay, sino que el present bloquee el mutex de
 la cola mientras la GPU trabaja. Frente siguiente: sacar el present del mutex
 compartido (otra cola si existe, o esperar la valla del cuadro antes de
 presentar, o aceptar el riesgo de presentar sin el mutex tras medirlo).
+## 88. Punto (a): esperar la valla antes de presentar (28 dic, au8)
+
+Cambio: en `VulkanPresenter::PaintAndPresentImpl`, antes de `AcquireQueue` +
+`vkQueuePresentKHR`, se espera la valla del envio recien hecho
+(`paint_context_.submission_tracker.AwaitSubmissionCompletion(just_submitted - 1)`),
+fuera del mutex. Queda como cvar `vulkan_present_await_fence`, **apagada por
+defecto**.
+
+| | au7 | au8 (a) |
+|---|---|---|
+| acq ms/s | 297-471 | **0.0** |
+| present avg | 51 ms | **0.8 ms** |
+| present/s | 12.6 | **6.5** (gap 154 ms) |
+| refresh / req / paint por 120 presents | 120 / 120 / 120 | 240 / 120 / 120 |
+| fence waits (procesador) | 9/s, 0.1 ms/s | **13/s, 656 ms/s** |
+| fase `prim` (incluye BeginSubmission) | 78 ms/s | **685 ms/s** |
+| draw cpu | 421 ms/s | 777-833 ms/s |
+| fps / tick | 13.0 / 36.1 ms | 13.0 / 35.3 ms |
+
+Lo que consigue: la espera del mutex de la cola desaparece (`acq` 0) y el
+`vkQueuePresentKHR` baja de 51 ms a 0,8 ms.
+
+Lo que no: **el fps no cambia** (13,0). La espera reaparece en el procesador de
+comandos: al abrir cuadro, `CheckSubmissionFenceAndDeviceLoss` espera la valla del
+envio del cuadro 3 atras (kMaxFramesInFlight) y se le van 656 ms/s (~50 ms por
+cuadro); va dentro de `BeginSubmission`, que cae en la fase `prim` del perfil de
+dibujo (de ahi el salto 78 -> 685). Sin el mutex de por medio, la CPU se adelanta
+hasta el limite de 3 cuadros en vuelo y ahi choca: el muro es la GPU.
+
+Efecto lateral: las presentaciones bajan a 6,5/s (una cada dos cuadros del guest)
+porque el await del cuadro recien enviado tarda ~2 cuadros con la GPU ~3 cuadros
+por detras y las peticiones intermedias se funden (`req 120` de `refresh 240`).
+Para la vista es peor que au7.
+
+Conclusion: (a) se queda como opcion apagada. El frente que queda es reducir el
+trabajo de la GPU por cuadro (o el limite de 3 cuadros en vuelo, que ahora es lo
+que frena: 50 ms de espera por cuadro).
