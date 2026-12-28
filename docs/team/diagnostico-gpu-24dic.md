@@ -1810,3 +1810,58 @@ igualmente).
   (29,5 ms de GPU y ~50 ms de CPU) hay que buscarlo en otro sitio.
 - La sonda `vulkan_debug_pass_break_draws` se queda como instrumento (0 por
   defecto).
+## 84. Perfil del lado CPU con el build de hoy (pf0, 28 dic)
+
+Corrida `pf0` (config normal, `cvar_overrides` vacio, banco estacionario):
+12.5 fps, frame 80 ms, tick 30.9 ms, draw cpu 382 ms/s, reloj 100 %, 50-49 C.
+Herramientas: `MCLA_TickProf` (296 funciones envueltas), muestreo `MCLA_PC` a
+1 kHz y, ademas, CPU por hilo leyendo `/proc/<pid>/task/*/stat` en dos volcados
+separados 10 s (`thr_stat.sh`, `parse_thr.py` en scratch) y `top -H`. Los
+numeros de hilo se identifican por el TID que acompana a cada linea
+`MCLA_TickProf` (30770 = pid; 30850 = Main XThread, 30861 = render,
+30874/30878 = audio).
+
+**CPU por hilo (10 s, suma del proceso 394 % = ~4 de 8 nucleos):**
+
+| hilo | % CPU | user/sys | que hace |
+|---|---|---|---|
+| XThreadE578C500 (30861) | 78.7 | 72/28 | render: 82131008 81.9 ms/frame (822C0980 37.1 + 82304398 41.9 -> EndFrame -> Swap -> BlockOnFence 46.4, 4.276 sondeos de valla/frame) |
+| GPU Commands (30806) | 67.7 | 89/11 | draw cpu 382 ms/s (30.6 ms/frame) |
+| XThreadCCA09500 (30874) | 60.9 | 88/12 | audio/XAudio: `ctx_setup` (823EDF00) ~4.500/s; sin envolver en TickProf |
+| Main XThread (30850) | 53.2 | 91/9 | update 822C1FA8 47.3 ms/frame + 82305D00 32.2 (espera render) |
+| XThreadC9A03500 (30878) | 36.0 | 91/9 | audio (mismo bloque, mixer) |
+| com.mcla.recomp (30793) | 21.9 | 21/79 | hilo SDL/Android (sys) |
+| XThreadB29C1500 (30890) | 17.0 | 99/1 | sin envolver |
+| Audio Worker / XMA Decoder | 8.0 / 5.7 | | rex audio |
+
+**Reparto por frame (TickProf, ms/frame, 25 frames/2 s):**
+- Main: 822C1FA8 47.3 = 822C52C8 30.8 (822C7870 13.9 -> 8258D9F0 11.4; 822D3C20
+  12.9 -> 826D75D8 12.9 -> 826E8EC8 5.0 + 826EA968 6.2) + 823C9360 8.7 (espera de
+  semaforo) + 822BF110 4.5 + cuerpo. Luego 82305D00 32.2 de espera del render.
+- Render: 82131008 81.9 = 822C0980 37.1 (822E6408 31.3: 822DABE8 15.5 -> 822D5468
+  15.1 -> ... -> 822D8350 11.2; 8230E598 10.9 (recursion) ...) + 82304398 41.9
+  (grcDevice_EndFrame -> D3DDevice_Swap -> BlockOnFence 46.4, casi todo espera).
+- GPU Commands (ms/s): prim 83 (peticion 75), bindings 82 (upd 44, de el
+  vkUpdateDescriptorSets 33), upload 83 (barrera 65-74), tex 42, vfetch 50,
+  emit 22, rt 23, samplers 15, shader 8, pipeline 10, vista 7, setup 5.
+
+**Muestreo de PC (top-8 por ventana = 23 % de las muestras):** syscall+0x24
+30.7 %, sched_yield 21.8 %, nanosleep 12.2 %, [vdso] ~19 %, clock_adjtime 5.8
+%, mprotect 3.7 %, ShadowSet (rex::memory) 3.2 %. Ojo: ~19 % en vdso es en
+buena parte nuestro: 509.017 llamadas envueltas/s x 2 `steady_clock::now()`
+(1 M de `clock_gettime`/s) del propio TickProf; y el resto lo dominan los
+bucles de espera (sondeo de valla, giros con MaybeYield), no el codigo
+recompilado.
+
+**Lectura.**
+- El camino critico sigue siendo el hilo de render: 37 ms de emision + ~30-42 ms
+  esperando a la GPU; el main cabe en el frame (update 47 ms + espera 32 ms).
+- Los dos hilos de audio se comen ~1 nucleo (61 + 36 %) haciendo mezcla de
+  voces: no esta en TickProf (823EDF00 va con wrapper solo de log) y no se ha
+  medido cuanto es carga real del guest y cuanto instrumentacion; queda como
+  frente abierto.
+- El hilo GPU Commands (68 % de un nucleo) es el coste propio del emulador:
+  barrera de EPMC 65-74 ms/s, `vkUpdateDescriptorSets` 33 ms/s, copias y
+  peticiones.
+- La instrumentacion pesa: 1 M de clock_gettime/s (~30 ms/s de CPU) y sigue
+  habiendo log de trazas de audio (91 lineas/s en la ventana).
