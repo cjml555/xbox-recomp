@@ -1617,16 +1617,43 @@ emitiendo: el frame pasaria de (emision + espera) a max(emision, GPU) + cola, y
 la espera de la valla bajaría. Si los `intentos/s` salen a 0, la palanca no
 existe (no hay submission abierta en el punto de comprobacion) y se revierte.
 
-**Estado.** Implementado y compilado (`librexgpu-xenos.so` con la cadena nueva
-verificada con `strings`), APK debug instalado en el telefono. **Pendiente de
-medir**: el dispositivo dejo de enumerar en USB tras un reinicio (ver abajo), asi
-que no hay corridas del banco con la cvar ni con la base.
+**Estado.** Implementado, compilado (`librexgpu-xenos.so` con la cadena nueva
+verificada con `strings`) y **medido (27 dic, 22:11-22:21, banco estacionario
+tras reiniciar el telefono)**:
 
-**Aviso de estado del telefono (27 dic, tarde).** El banco de referencia
-(deep29/deep32, 00:47) daba 12,5 ticks/s, tick 39-41 ms, 326 ms/s de draw cpu y
-15,6 us por draw; la corrida de control de hoy (`ms0`, 21:35) da **5,5 ticks/s,
-tick 120 ms, 255 ms/s de draw cpu y 35,7 us por draw** con la misma escena
-(1.302 draws/frame contra 1.546), 34-51 C y MemFree ~125 MB con 1,1 GB de swap en
-uso. La maquina esta ~2,3x mas lenta por draw, no la escena: cualquier A/B de hoy
-hay que leerlo como comparacion relativa entre corridas del mismo dia, no contra
-los numeros de la madrugada.
+| corrida | cvar | ventanas | ticks/2 s | tick | draws/s | draw cpu | submits/s | envios intermedios/s |
+|---|---|---|---|---|---|---|---|---|
+| `ms0` (control) | 0 | 11 | **23** | **45-47 ms** | 21.000 | 330-370 ms/s | 25 | 0 |
+| `ms6` | 6.000 us | 11 | **23-24** | **45-52 ms** | 18.300 | **738 ms/s** | 111 | 86 (100 % de intentos) |
+| `ms20` | 20.000 us | 12 | 20 | 62 ms | 15.100 | 636 ms/s | 45 | 25 |
+
+**Resultado: no gana, y cuesta.** El troceo funciona (los `intentos` salen al
+100 %; el frame pasa de 1 a ~9 submissions), pero:
+- El frame **no baja**: mismo tick (45-52 ms) con 6 ms de umbral y peor (62 ms,
+  20 ticks/2 s) con 20 ms.
+- El `draw cpu` del hilo de comandos **se dobla** (350 → 738 ms/s): cada
+  `EndSubmission`/`BeginSubmission` intermedio cierra el pase de render, rehace
+  las barreras y vuelve a emitir el estado dinamico (`BeginSubmission` marca
+  viewport/scissor/descriptores como sucios), asi que el coste fijo se multiplica
+  por el numero de cierres. Con 20 ms de umbral baja a 636 ms/s y sigue sin ganar.
+- Lectura: la espera de la valla **no es tiempo de empaquetado**, es la cadena
+  *traduccion del worker + GPU*; adelantar la submission no adelanta el final
+  porque el grueso del trabajo del frame sigue llegando a la GPU en la ultima
+  submission. El reparto de draws/frame entre las submissions seria la siguiente
+  cosa que medir si alguien quiere insistir por aqui.
+
+La cvar se queda con **default 0** (ruta de siempre) como instrumento: los
+contadores `submits`/`envios intermedios` de la linea `GPU rate` son utiles para
+ver la granularidad real del frame en cualquier corrida futura.
+
+**Aviso de estado del telefono (27 dic).** Con el telefono recien reiniciado
+(`ms0`, 22:14) el banco vuelve a su estado sano: 23 ticks/2 s, tick 45-47 ms,
+~21.000 draws/s, 330-370 ms/s de draw cpu y reloj 100 %, contra los 5,5 ticks/s,
+tick 120 ms y 35,7 us/draw de la corrida de las 21:35 (misma escena, MemFree
+~125 MB con 1,1 GB de swap, 4 dias y 21 h de uptime). **Reiniciar el telefono,
+pues, si recupera el rendimiento** — pero se pierde el ADB: tras el reinicio el
+movil no volvio a enumerar en USB hasta que se desperto la pantalla y se
+desbloqueo (`input keyevent 224` + `82`), y hubo una corrida perdida con la
+pantalla apagada (0 ventanas, captura en negro). Antes de lanzar el banco:
+`adb shell svc power stayon true`.
+
