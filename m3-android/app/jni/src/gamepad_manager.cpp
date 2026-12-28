@@ -201,6 +201,9 @@ void GamepadManager::Shutdown() {
 void GamepadManager::SetDisplaySize(int w, int h) {
     m_display_width.store(w > 0 ? w : 2400, std::memory_order_relaxed);
     m_display_height.store(h > 0 ? h : 1080, std::memory_order_relaxed);
+    // Las dimensiones cambiaron: el layout debe reconstruirse en la próxima
+    // consulta (GetCachedLayout/GetLayout).
+    m_layout_dirty = true;
 }
 
 GamepadState GamepadManager::GetState() const {
@@ -667,6 +670,41 @@ bool GamepadManager::SetZoneButtonLocked(VirtualZone z, bool on) {
 
 void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
     std::lock_guard<std::mutex> lk(m_mutex);
+    // Modo edición de reubicación: solo registrar la posición del toque para
+    // que el menú pueda mover controles. No alimentar el estado del juego.
+    if (m_edit_mode) {
+        for (auto& t : m_touches) {
+            if (t.pointer_id == pointer_id) {
+                t = VirtualTouch{};
+                t.pointer_id = pointer_id;
+                t.x = x;
+                t.y = y;
+                t.down = down;
+                t.zone = HitTestInternal(x, y);
+                break;
+            }
+        }
+        // Registrar un slot libre si el pointer es nuevo.
+        bool found = false;
+        for (const auto& t : m_touches) {
+            if (t.pointer_id == pointer_id) { found = true; break; }
+        }
+        if (!found) {
+            for (auto& t : m_touches) {
+                if (t.pointer_id == -1) {
+                    t = VirtualTouch{};
+                    t.pointer_id = pointer_id;
+                    t.x = x;
+                    t.y = y;
+                    t.down = down;
+                    t.zone = HitTestInternal(x, y);
+                    found = true;
+                    break;
+                }
+            }
+        }
+        return;
+    }
     if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible.load() ||
         m_current_state.type == GamepadType::Physical) {
         // Pad disabled or a physical controller owns the state: never feed
@@ -732,6 +770,18 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
 
 void GamepadManager::MoveTouch(int pointer_id, float x, float y) {
     std::lock_guard<std::mutex> lk(m_mutex);
+    // Modo edición de reubicación: solo actualizar la posición del toque.
+    if (m_edit_mode) {
+        for (auto& t : m_touches) {
+            if (t.pointer_id == pointer_id && t.down) {
+                t.x = x;
+                t.y = y;
+                t.zone = HitTestInternal(x, y);
+                return;
+            }
+        }
+        return;
+    }
     if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible.load() ||
         m_current_state.type == GamepadType::Physical) return;
     // ACTION_MOVE is not a lift. Only refresh the pointer position: the
@@ -822,7 +872,37 @@ VirtualPadLayout VirtualPadLayout::Make(int width, int height, const VirtualPadC
 }
 
 VirtualPadLayout GamepadManager::GetLayout() const {
-    return VirtualPadLayout::Make(m_display_width, m_display_height, GetConfig().pad);
+    return GetCachedLayout();
+}
+
+VirtualPadLayout GamepadManager::GetCachedLayout() const {
+    const int w = m_display_width.load(std::memory_order_relaxed);
+    const int h = m_display_height.load(std::memory_order_relaxed);
+    const VirtualPadConfig& cfg = GetConfig().pad;
+
+    // Reconstruir sólo si cambiaron dimensiones o campos de config que afectan
+    // al layout (racing_pedals, pedal_scale, face_scale, stick_scale, dpad_scale).
+    bool config_changed =
+        m_layout_racing_pedals != cfg.racing_pedals ||
+        m_layout_pedal_scale != cfg.pedal_scale ||
+        m_layout_face_scale != cfg.face_scale ||
+        m_layout_stick_scale != cfg.stick_scale ||
+        m_layout_dpad_scale != cfg.dpad_scale;
+
+    if (!m_layout_dirty && w == m_layout_w && h == m_layout_h && !config_changed) {
+        return m_layout;
+    }
+
+    m_layout = VirtualPadLayout::Make(w, h, cfg);
+    m_layout_w = w;
+    m_layout_h = h;
+    m_layout_racing_pedals = cfg.racing_pedals;
+    m_layout_pedal_scale = cfg.pedal_scale;
+    m_layout_face_scale = cfg.face_scale;
+    m_layout_stick_scale = cfg.stick_scale;
+    m_layout_dpad_scale = cfg.dpad_scale;
+    m_layout_dirty = false;
+    return m_layout;
 }
 
 VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
@@ -840,7 +920,9 @@ VirtualZone GamepadManager::HitTestInternal(float sx, float sy) const {
 
     const VirtualPadLayout L = GetLayout();
     auto in_circ = [](float px, float py, VirtualPadLayout::Point c, float r) {
-        return std::hypot(px - c.x, py - c.y) <= r;
+        // Comparación al cuadrado: evita la raíz cuadrada de std::hypot.
+        const float dx = px - c.x, dy = py - c.y;
+        return dx * dx + dy * dy <= r * r;
     };
     auto in_rect = [](float px, float py, VirtualPadLayout::Point c, float w, float h) {
         return std::fabs(px - c.x) <= w * 0.5f && std::fabs(py - c.y) <= h * 0.5f;
@@ -907,6 +989,36 @@ VirtualZone GamepadManager::HitTestVirtual(float sx, float sy) const {
     return HitTestInternal(sx, sy);
 }
 
+void GamepadManager::SetEditMode(bool enabled) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_edit_mode = enabled;
+    if (!enabled) {
+        // Soltar todos los toques en edición al desactivar el modo.
+        for (auto& t : m_touches) {
+            t = VirtualTouch{};
+            t.pointer_id = -1;
+        }
+    }
+}
+
+bool GamepadManager::IsEditMode() const {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_edit_mode;
+}
+
+std::vector<VirtualTouch> GamepadManager::GetActiveTouches() const {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    std::vector<VirtualTouch> out;
+    for (const auto& t : m_touches) {
+        if (t.pointer_id >= 0 && t.down) out.push_back(t);
+    }
+    return out;
+}
+
+void GamepadManager::InvalidateLayout() const {
+    m_layout_dirty = true;
+}
+
 static uint16_t ZoneVirtualKey(VirtualZone z) {
     // XInput virtual-key codes (VK_PAD_*): A..Y = 0x5800..0x5803,
     // RSHOULDER 0x5804, LSHOULDER 0x5805, triggers 0x5806/0x5807,
@@ -948,6 +1060,10 @@ bool GamepadManager::PopKey(PendingKey& out) {
 }
 
 void GamepadManager::UpdateVirtualState() {
+    // Modo edición de reubicación: no alimentar el estado del juego con los
+    // toques virtuales (el menú los usa para mover controles).
+    if (m_edit_mode) return;
+
     const VirtualPadLayout L = GetLayout();
 
     // D-pad directions are latched by SetZoneButton (FeedTouch/FlushExpiredReleases)

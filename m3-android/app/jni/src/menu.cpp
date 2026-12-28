@@ -1843,6 +1843,11 @@ void MenuSystem::RenderPadSettings() {
     ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "Ajustes del mando — vista previa en vivo");
     ImGui::Checkbox("Usar mando", &cfg.use_gamepad);
     ImGui::Checkbox("Mostrar mando virtual", &cfg.virtual_gamepad_enabled);
+    GamepadManager& gp = GetGamepadManager();
+    ImGui::Checkbox("Modo edici\u00f3n (arrastrar para reubicar)", &m_pad_edit_mode);
+    if (m_pad_edit_mode != gp.IsEditMode()) gp.SetEditMode(m_pad_edit_mode);
+    ImGui::SameLine();
+    ImGui::TextColored(ImVec4(0.62f, 0.62f, 0.68f, 1.0f), "Toca un control y arrástralo para moverlo.");
     ImGui::Checkbox("Vibración", &cfg.vibration_enabled);
     ImGui::SliderFloat("Sensibilidad stick", &cfg.gamepad_sensitivity, 0.25f, 3.0f, "%.2fx");
     const char* raw_layouts[] = {"Automático", "Xbox", "PlayStation", "Genérico"};
@@ -2029,6 +2034,66 @@ void MenuSystem::RenderVirtualGamepad() {
     ImFont* font = io.Fonts->Fonts.Size > 0 ? io.Fonts->Fonts[0] : nullptr;
     const float k = L.face_r / 62.0f;
 
+    // Modo edición de reubicación: leer toques activos y mover el control
+    // que esté bajo el dedo mientras se arrastra.
+    Config& cfg = GetConfig();
+    if (m_pad_edit_mode) {
+        auto touches = gp.GetActiveTouches();
+        for (auto& t : touches) {
+            int idx = t.pointer_id;
+            if (idx < 0 || idx >= 8) continue;
+            VirtualZone z = gp.HitTestVirtual(t.x, t.y);
+            bool movable = (z == VirtualZone::LeftStick || z == VirtualZone::RightStick ||
+                            z == VirtualZone::A || z == VirtualZone::B ||
+                            z == VirtualZone::X || z == VirtualZone::Y ||
+                            z == VirtualZone::DPadUp || z == VirtualZone::DPadDown ||
+                            z == VirtualZone::DPadLeft || z == VirtualZone::DPadRight ||
+                            z == VirtualZone::LT || z == VirtualZone::RT);
+            if (movable && m_edit_touch_active[idx]) {
+                float dx = t.x - m_edit_touch_pos[idx].x;
+                float dy = t.y - m_edit_touch_pos[idx].y;
+                if (std::fabs(dx) > 0.5f || std::fabs(dy) > 0.5f) {
+                    switch (z) {
+                    case VirtualZone::LeftStick:
+                        cfg.pad.stick_left_x += dx; cfg.pad.stick_left_y += dy;
+                        break;
+                    case VirtualZone::RightStick:
+                        cfg.pad.stick_right_x += dx; cfg.pad.stick_right_y += dy;
+                        break;
+                    case VirtualZone::A: case VirtualZone::B:
+                    case VirtualZone::X: case VirtualZone::Y:
+                        cfg.pad.face_x += dx; cfg.pad.face_y += dy;
+                        break;
+                    case VirtualZone::DPadUp: case VirtualZone::DPadDown:
+                    case VirtualZone::DPadLeft: case VirtualZone::DPadRight:
+                        cfg.pad.dpad_x += dx; cfg.pad.dpad_y += dy;
+                        break;
+                    case VirtualZone::LT: case VirtualZone::RT:
+                        cfg.pad.pedal_x += dx; cfg.pad.pedal_y += dy;
+                        break;
+                    default: break;
+                    }
+                    gp.InvalidateLayout();
+                }
+            }
+            m_edit_touch_pos[idx] = ImVec2(t.x, t.y);
+            m_edit_touch_active[idx] = true;
+        }
+        // Marcar como inactivos los toques que ya no están presentes.
+        for (auto it = m_edit_touch_active.begin(); it != m_edit_touch_active.end();) {
+            bool still_active = false;
+            for (auto& t : touches) {
+                if (t.pointer_id == it->first) { still_active = true; break; }
+            }
+            if (!still_active) {
+                it = m_edit_touch_active.erase(it);
+                m_edit_touch_pos.erase(it->first);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     // Xbox-style palette; every control uses the same shared layout as hit-test.
     const ImU32 col_A = IM_COL32(0, 179, 68, 235),   col_Ap = IM_COL32(60, 235, 110, 255);
     const ImU32 col_B = IM_COL32(230, 0, 35, 235),   col_Bp = IM_COL32(255, 55, 80, 255);
@@ -2093,7 +2158,7 @@ void MenuSystem::RenderVirtualGamepad() {
     // fill rising from the bottom (0%) to the top (100%), a percentage pill
     // above it, and a colour-coded accent (green = gas, red = brake).
     auto racing_pedal = [&](VirtualPadLayout::Point c, float w, float h,
-                            const char* role,
+                            const char* role, const char* pct,
                             float fill, ImU32 accent) {
         ImVec2 a(c.x - w * 0.5f, c.y - h * 0.5f), b(c.x + w * 0.5f, c.y + h * 0.5f);
         const float corner = w * 0.22f;
@@ -2121,8 +2186,6 @@ void MenuSystem::RenderVirtualGamepad() {
         // Percentage pill above the pedal.
         const float pill_h = 22.0f * k;
         const float pill_top = a.y - pill_h - 6.0f * k;
-        char pct[8];
-        snprintf(pct, sizeof(pct), "%d%%", (int)(fill * 100.0f + 0.5f));
         dl->AddRectFilled(ImVec2(c.x - w * 0.46f, pill_top), ImVec2(c.x + w * 0.46f, pill_top + pill_h),
                           fill > 0.01f ? IM_COL32(7, 13, 20, 235) : IM_COL32(7, 13, 20, 180), pill_h * 0.5f * k);
         dl->AddRect(ImVec2(c.x - w * 0.46f, pill_top), ImVec2(c.x + w * 0.46f, pill_top + pill_h),
@@ -2165,9 +2228,26 @@ void MenuSystem::RenderVirtualGamepad() {
     // right (BRK left of GAS) with a live pressure gauge; otherwise they are
     // the classic horizontal top bars.
     if (L.racing_pedals) {
+        // Cache del porcentaje por pedal: evita snprintf cada frame cuando el
+        // valor entero no cambió.
+        static int last_brk_pct = -1;
+        static char brk_pct_buf[8] = {};
+        static int last_gas_pct = -1;
+        static char gas_pct_buf[8] = {};
+        auto fmt_pct = [](int pct_int, int& last, char (&buf)[8]) -> const char* {
+            if (pct_int != last) {
+                snprintf(buf, sizeof(buf), "%d%%", pct_int);
+                last = pct_int;
+            }
+            return buf;
+        };
+        const int brk_pct = (int)(state.left_trigger * 100.0f + 0.5f);
+        const int gas_pct = (int)(state.right_trigger * 100.0f + 0.5f);
         racing_pedal(L.lt, L.pedal_w, L.pedal_h, "BRK",
+                     fmt_pct(brk_pct, last_brk_pct, brk_pct_buf),
                      state.left_trigger, IM_COL32(244, 63, 94, 255));
         racing_pedal(L.rt, L.pedal_w, L.pedal_h, "GAS",
+                     fmt_pct(gas_pct, last_gas_pct, gas_pct_buf),
                      state.right_trigger, IM_COL32(34, 197, 94, 255));
     } else {
         trigger(L.lt, L.trigger_w, L.trigger_h, "LT", state.left_trigger, state.left_trigger > 0.5f);
@@ -2203,6 +2283,28 @@ void MenuSystem::RenderVirtualGamepad() {
     face_button({L.face.x + fg, L.face.y}, L.face_r, col_B, col_Bp, "B", state.b);
     face_button({L.face.x, L.face.y + fg}, L.face_r, col_A, col_Ap, "A", state.a);
     face_button({L.face.x - fg, L.face.y}, L.face_r, col_X, col_Xp, "X", state.x);
+
+    // En modo edición, dibujar puntos de agarre en los controles movibles.
+    if (m_pad_edit_mode) {
+        const ImU32 col_handle = IM_COL32(0, 200, 255, 230);
+        const float hr = 7.0f * k;
+        auto handle = [&](VirtualPadLayout::Point p) {
+            dl->AddCircleFilled(P(p), hr + 2 * k, IM_COL32(0, 0, 0, 120), 16);
+            dl->AddCircleFilled(P(p), hr, col_handle, 16);
+            dl->AddCircle(P(p), hr, IM_COL32(255, 255, 255, 180), 16, 1.5f * k);
+        };
+        handle(L.left_stick);
+        handle(L.right_stick);
+        handle(L.face);
+        handle(L.dpad);
+        if (L.racing_pedals) {
+            handle(L.lt);
+            handle(L.rt);
+        } else {
+            handle(L.lt);
+            handle(L.rt);
+        }
+    }
 }
 
 void MenuSystem::DrawButton(const std::string& label, float width) {

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <map>
 #include <optional>
 #include <string>
 #include <atomic>
@@ -128,6 +129,13 @@ private:
 
     // Edge-swipe drawer: swipe right from the left edge while in game.
     bool m_pad_settings_open = false;
+    // Modo edición de reubicación: permite arrastrar controles del gamepad
+    // virtual para reubicarlos (se persisten los offsets en Config).
+    bool m_pad_edit_mode = false;
+    // Última posición conocida de cada toque en modo edición (indexado por
+    // pointer_id de Android, no asume ser 0..7) para detectar el arrastre.
+    std::map<int, ImVec2> m_edit_touch_pos;
+    std::map<int, bool> m_edit_touch_active;
     bool m_swipe_tracking = false;
     float m_swipe_start_x = 0.0f, m_swipe_start_y = 0.0f, m_swipe_max_x = 0.0f;
     Uint32 m_swipe_start_ms = 0;

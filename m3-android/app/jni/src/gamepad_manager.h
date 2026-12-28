@@ -154,7 +154,14 @@ public:
 
     // Control geometry (surface pixels) — used by menu to draw + map touches.
     void SetDisplaySize(int w, int h);
+    // Devuelve el layout con caché: sólo se reconstruye cuando cambian las
+    // dimensiones de pantalla o la configuración del pad, no en cada test de
+    // toque. GetLayout() mantiene la firma pública; internamente usa el caché.
     VirtualPadLayout GetLayout() const;
+    VirtualPadLayout GetCachedLayout() const;
+    // Invalida el caché de layout para forzar su reconstrucción en la próxima
+    // consulta (útil tras editar offsets de reubicación).
+    void InvalidateLayout() const;
     VirtualZone HitTest(float x, float y) const;
     // Raw hit-test on the virtual pad layout, ignoring both the physical
     // connection and the visibility flag. Used only to decide whether a touch
@@ -162,6 +169,14 @@ public:
     // connected), not to drive the gamepad state.
     VirtualZone HitTestVirtual(float x, float y) const;
     static float GetStickRadius() { return 96.0f; }
+
+    // Edición de reubicación (drag & drop de controles). Cuando está activa,
+    // FeedTouch/MoveTouch solo registran la posición del toque (no alimentan
+    // el estado del gamepad al juego) y GetActiveTouches() permite leer la
+    // posición de los toques activos para mover controles en el menú.
+    void SetEditMode(bool enabled);
+    bool IsEditMode() const;
+    std::vector<VirtualTouch> GetActiveTouches() const;
 
     // Keyboard mapping to virtual gamepad
     bool IsPressed(SDL_Scancode key) const;
@@ -227,6 +242,23 @@ private:
 
     std::atomic<int> m_display_width{0};
     std::atomic<int> m_display_height{0};
+
+    // Caché del layout del pad virtual. Invalidado (m_layout_dirty) cuando
+    // cambian las dimensiones de pantalla o la configuración del pad, para no
+    // reconstruir VirtualPadLayout::Make() en cada test de toque.
+    mutable VirtualPadLayout m_layout{};
+    mutable bool m_layout_dirty = true;
+    mutable int m_layout_w = 0, m_layout_h = 0;
+    // Snapshot de los campos de config que afectan al layout, para detectar
+    // cambios sin tener que comparar todo el objeto Config.
+    mutable bool m_layout_racing_pedals = false;
+    mutable float m_layout_pedal_scale = 0.0f;
+    mutable float m_layout_face_scale = 0.0f;
+    mutable float m_layout_stick_scale = 0.0f;
+    mutable float m_layout_dpad_scale = 0.0f;
+
+    // Modo edición de reubicación (drag & drop de controles del pad).
+    bool m_edit_mode = false;
 
     void UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& state);
     void UpdateVirtualState();
