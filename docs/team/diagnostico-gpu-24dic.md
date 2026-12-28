@@ -1779,3 +1779,34 @@ Lectura:
   draw cpu < 600) de un falso positivo durante la pantalla LOADING (se vio tick
   21-24 y 30-40k draws/s con 3000-4000 draws/frame). Con la app ya en el mundo
   no pasa: ex0m/ex0m2/ex1m2 dieron 1527-1537 draws/frame.
+## 83. Cuanto cuesta un cierre de pase y cuanto margen tiene agrupar (28 dic)
+
+Para saber el techo de «agrupar las subidas en un solo cierre» se midio antes el
+precio de un cierre. Sonda nueva: cvar `vulkan_debug_pass_break_draws` (0 por
+defecto): tras cada draw, si el contador de dibujos es multiplo de N, hace
+`NotePassBreak(kPassBreakOther)` + `EndRenderPass()`; el draw siguiente reabre el
+pase. Con N=1 queda un pase por dibujo.
+
+| corrida | sonda | temp | pases/frame | tick ms | fps | frame ms | draws/frame |
+|---|---|---|---|---|---|---|---|
+| pb0 | 0 | 48.5-49.5 | 117 | 29.5 | 12.5 | 80.0 | 1543 |
+| pb1 | 1 | 45.1-45.5 | 1368 | 98.5 | 7.0 | 142.9 | 1344 |
+
+En pb1 `GPU pases` da ~9.500 abiertos y cerrados/s con `otro` ~9.100-9.400/s
+(los de la sonda) frente a 1.462/s de pb0. La vista es la de siempre y la
+corrida es valida (el polleo de `run_manual.sh` no la reconocio como lista
+porque con la GPU cargada los draws/s bajan de 12.000; se muestreo a los 300 s
+igualmente).
+
+- **Coste marginal de un cierre: (98.5 - 29.5) / (1368 - 117) = 55 us.**
+- Los 117 cierres actuales por frame son ~6,5 ms de los 29,5 ms de tick (22 % de
+  la espera de GPU).
+- **Margen de agrupar las subidas de textura (35 cierres/frame): 1,9 ms** = 2,4 %
+  del frame de 80 ms, 6,6 % del tick. Aunque se agrupara *todo* (subidas,
+  resolves y volcados, 117 cierres) el techo seria 6,5 ms.
+- Conclusion: el agrupamiento **no compensa** el mirar hacia delante en el flujo
+  de comandos (que es lo que exige, porque cada draw pide su textura antes de
+  abrir su pase). La via queda descartada con numero propio; el tick que queda
+  (29,5 ms de GPU y ~50 ms de CPU) hay que buscarlo en otro sitio.
+- La sonda `vulkan_debug_pass_break_draws` se queda como instrumento (0 por
+  defecto).
