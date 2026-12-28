@@ -1657,3 +1657,41 @@ desbloqueo (`input keyevent 224` + `82`), y hubo una corrida perdida con la
 pantalla apagada (0 ventanas, captura en negro). Antes de lanzar el banco:
 `adb shell svc power stayon true`.
 
+## 80. Tormenta de pases de render: ~115 por frame, y media subida de textura es repetida (27 dic, tx1)
+
+Corrida `tx1` (banco estacionario, telefono sano tras el reinicio, 46-47 C, 22
+ticks/2 s = 11 fps, tick 47-48 ms, 16.721 draws host/s, 294 ms/s de draw cpu):
+
+| contador | por segundo | por frame (~11 fps) |
+|---|---|---|
+| pases abiertos / cerrados | 1.262 / 1.262 (1,00 cierres por pase) | ~115 |
+| cierres por barrera / por render targets | 862 / 389 | 78 / 35 |
+| subidas de textura via compute (`tex_b`, site 4) | ~660 | 60 |
+| copia buffer->imagen de textura (`tex_d`, site 6) | ~510 | 46 |
+| resolves (site 7) | ~420 | 38 |
+| volcados de EDRAM (site 9) | ~440 | 40 |
+| barreras: solo buffers / imagen RT / otra imagen | 1.747 / 510 / 1.144 | — |
+
+**Los pases se abren y cierran uno a uno** (1,00 cierres por pase) y con solo
+~12,8 draws host por pase: el frame esta troceado por las subidas de textura
+(106/frame), los resolves (38) y los volcados (40). En un Adreno (GPU de
+mosaicos) cada cierre de pase es guardar y recargar tiles, asi que este es el
+sospechoso principal del ~50 % del frame que se va en GPU.
+
+**Instrumentado y medido (contador nuevo `GPU texturas`):** ~500 subidas/s de
+~230 **direcciones distintas**/s, es decir **~54 % de las subidas repiten una
+direccion ya subida en el mismo segundo**. Hay por tanto dos vias:
+1. Menos subidas: ver que invalida esas texturas dos veces por segundo (si es
+   la invalidacion por pagina de memoria compartida o una re-subida del guest) y
+   afinar la invalidacion.
+2. Menos cierres con las mismas subidas: agruparlas y cerrar el pase una vez por
+   tanda. Ojo: las subidas por compute (`vkCmdDispatch`) y los resolves **no**
+   pueden ejecutarse dentro de un pase (ni con dynamic rendering), asi que la
+   unica via es reducir el *numero* de operaciones o de cierres, no moverlas
+   dentro del pase. Como el 100 % de los cierres deja un pase abierto detras, el
+   techo de esta via es pasar de ~115 pases/frame a un puñado.
+
+Los contadores `GPU pases`, `GPU barreras`, `GPU cierres por origen` y
+`GPU texturas` (nuevo) quedan en el log para seguir esta linea.
+
+
