@@ -1905,3 +1905,18 @@ Corridas (banco, las tres a 12,5 fps = 25 ticks/2 s):
   draws/frame de au1/au2 son iguales; queda como duda a repetir.
 - Conclusion: el nucleo de audio es la mezcla del propio juego; la
   instrumentacion no pesaba. Las dos cvars se quedan en 0 por defecto.
+
+**Repeticion de au2 (au2b, misma configuracion, 28 dic).** Tick 29.4 ms y
+24,35 ticks por ventana (12,18 fps), frente a 30.1 ms / 25,1 ticks de au2: el
+descenso del tick respecto a au0/au1 (36.9-38.8 ms) se repite, pero **no cambia
+el fps**: 12,2-12,6 fps en las cuatro corridas y frame 79-82 ms en todas.
+Reparto del frame (TickProf): el render sigue en ~80 ms (82131008); lo que cambia
+es el update del hilo principal, 822C1FA8 39.4-39.5 ms en au0/au1 -> 44.5 en au2
+y 46.1 en au2b (822C52C8 28.4 -> 32.3, 822C7870 10.6 -> 13.0, 8258D9F0 8.7 ->
+10.5), y por eso la espera 82305D00 baja de 36.4-37.4 a 29.8-33.6 ms. Es un
+desplazamiento dentro del mismo frame de 80 ms, con funciones del update ~15-20 %
+mas lentas en au2/au2b que huele a frecuencia/temperatura (au2 corrio a 49.5-50.9
+C), no a una ganancia. Por hilo, au2b repite lo de au2: render 74.7 %,
+audio1 67.2 % (user 88/sys 12), GPU Commands 64.9 %, main 50.7 %, audio2 39.8 %.
+Conclusion: las dos cvars (audio_trace, signal_trace) se quedan, pero no por
+rendimiento; el fps de este banco no se mueve con ellas.
