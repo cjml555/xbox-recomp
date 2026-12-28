@@ -2047,3 +2047,29 @@ Para la vista es peor que au7.
 Conclusion: (a) se queda como opcion apagada. El frente que queda es reducir el
 trabajo de la GPU por cuadro (o el limite de 3 cuadros en vuelo, que ahora es lo
 que frena: 50 ms de espera por cuadro).
+## 89. Cuadros en vuelo 3 -> 4 (28 dic, au9/au10): el fps esta clavado en 13,0
+
+`kMaxFramesInFlight` 3 -> 4 en `command_processor.h` (el resto ya se dimensiona
+con la constante). au9 = ruta normal (await apagado); au10 = await + 4.
+
+| | au7 | au8 (await, 3) | au9 (4, sin await) | au10 (await + 4) |
+|---|---|---|---|---|
+| fps | 13.0 | 13.0 | 13.0 | 13.0 |
+| tick | 36.1 | 35.3 | 34.6 | 41.5 |
+| fence waits | 0.1 ms/s | 656 ms/s | 0 | 471-658 ms/s |
+| present avg | 51 ms | 0.8 | 48.9 | 0.6 |
+| present/s (gap) | 12.6 (79) | 6.5 (154) | 12.9 (77) | 5.1 (235) |
+| refresh/present | 120 | 240 | 120 | 360 |
+
+Con la ruta normal (au9) no hay diferencia: la espera de valla ya era ~0 y el
+fps sigue en 13,0. Con await activo (au10) la espera de valla del procesador
+sigue en ~50 ms por cuadro (13/s) y las presentaciones bajan a una de cada tres
+(el await del cuadro recien enviado espera a que la GPU acabe, y la GPU va ~4
+cuadros por detras porque el procesador se le adelanta). En las cuatro corridas
+el fps esta en 13,0: el muro es la serializacion emision (draw cpu ~30-34 ms) +
+GPU (~48 ms de present bloqueado en au9; present avg = tiempo hasta que la GPU
+termina el cuadro enviado).
+
+Siguiente intento: envío intermedio (`vulkan_mid_frame_submit_us`) ahora que con
+await el mutex de la cola no estorba (`acq` 0): que la GPU empiece durante la
+emision. au11 = await + mid_frame_submit_us=6000 (+4 en vuelo).
