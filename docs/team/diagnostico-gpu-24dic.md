@@ -2097,3 +2097,46 @@ cuadro** (draws, pases, resolves, volcados, subidas de textura, ancho de banda),
 no la emision ni la presentacion.
 
 kMaxFramesInFlight vuelve a 3 (el 4 no dio nada en la ruta normal).
+
+## 91. Sonda de tiempos de GPU por categoria (28 dic, gp1-gp5): barreras host de subidas
+
+Sonda `gpu_prof_timestamps` (default false): `GpuProfStamp` en
+`DeferredCommandBuffer::Execute` escribe `vkCmdWriteTimestamp`
+(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE) tras cada EndRenderPass/EndRendering (0),
+Dispatch (1), copia buffer/imagen (2), barrera de buffers (3/6/7), limpieza (4)
+y barrera con imagen (5); tipo 6 = barrera de buffers con src exactamente HOST,
+7 = HOST mezclada. Pool de 16384 consultas TIMESTAMP creado al activarse (se
+anadio vkCmdWriteTimestamp y vkGetQueryPoolResults a la tabla de funciones y
+timestampPeriod a Properties). GpuRateTick lee con disponibilidad, normaliza al
+tramo cubierto por las marcas (el periodo que da el dispositivo, 52,08 ns, daba
+un total 2,1x el reloj; los porcentajes no dependen de el) y reinicia el pool
+via vkCmdResetQueryPool al inicio del siguiente command buffer.
+
+Reparto (ms/s normalizados, total 1000 = tiempo de GPU; 12,5 fps, 80 ms/cuadro):
+
+| categoria | gp1 | gp2 | gp3 | gp4 | gp5 (diferido) |
+|---|---|---|---|---|---|
+| pase (draws) | 738 (35 %) | 423 (42 %) | 355 | 421 | **756 (76 %)** |
+| compute (EDRAM) | 405 (19 %) | 201 (20 %) | 191 | 201 | 198 (20 %) |
+| copia | 62 (3 %) | 31 | 30 | 31 | 30 (3 %) |
+| barrera buffers | 924 (43 %) | 331 (33 %) | buf-host 409 | **host-puro 331 (33 %)** | **0** |
+| barrera imagen | - | 11 | 11 | 11 | 11 (1 %) |
+| limpieza | 8 | 4 | 4 | 4 | 4 |
+
+**Hallazgo**: el tiempo de barreras es de las subidas host de memoria compartida
+(`VulkanSharedMemory::UploadRanges`, camino `host_writes_`: memcpy al buffer
+mapeado + `PushBufferMemoryBarrier(HOST -> shader|transfer)` +
+`SubmitBarriers(false, true)` inmediato, ~792/s). La barrera con src HOST puro se
+lleva ~331 ms/s: un tercio del tiempo de GPU.
+
+**Diferir la barrera** (cvar `vulkan_defer_upload_barriers`, default false):
+`UploadRanges` ya no llama a `SubmitBarriers`; la barrera queda pendiente y se
+funde con la siguiente / se cierra en el siguiente punto natural. gp5:
+`buf-host-puro` pasa a 0, la captura sale bien (sin artefactos), pero el tiempo
+NO baja: se va al cubo `pase` (42 % -> 76 %) y los pases/s suben 1606 -> 2208;
+fps 12,5 igual, tick 32,5 -> 31,3. La GPU sigue al 99 % a 676 MHz.
+
+Conclusion: el coste no es de donde se emite la barrera sino la dependencia en si
+(visibilidad de lo escrito por el host / limpieza de cache del driver). Frentes:
+comparar con el camino de copia (`shared_memory_host_writes=0`), estrechar las
+mascaras src/dst de esa barrera, o agrupar subidas para emitir una sola por lote.
