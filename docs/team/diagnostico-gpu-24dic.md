@@ -2229,3 +2229,43 @@ caches que provoca la memoria compartida escrita por el host. Captura sin artefa
 Frente que queda (doc 92): bajar el numero de subidas por cuadro (~63 de memoria compartida
 + ~36 de textura: 934-1022 y 473/s a 13 fps) y los cierres de pase/EDRAM (resolves ~38 y
 volcados ~40 por cuadro, ~16 ms/cuadro de compute).
+
+## 94. Subida por copias GPU diferidas al inicio del command buffer (ud1): funciona, mismo fps
+
+**Implementado** (cvar `vulkan_upload_copy_deferred`, default false, RequiresRestart,
+`shared_memory.cpp` / `shared_memory.h` / `command_processor.*` / `deferred_command_buffer.cpp`):
+- El buffer de memoria compartida se asigna en memoria **solo-GPU** (se anula la peticion
+  de host-visible de `shared_memory_host_writes`).
+- Cada subida copia al pool de staging y guarda su region (`DeferredUploadCopy`) en vez de
+  grabar `vkCmdCopyBuffer` en el acto; `DeferredCommandBuffer::Execute` llama a
+  `VulkanCommandProcessor::EmitDeferredUploads` -> `VulkanSharedMemory::EmitDeferredUploads`,
+  que emite TODAS las copias del envio al **principio del command buffer** (fuera de pase,
+  agrupadas por buffer de staging) y una sola barrera `TRANSFER_WRITE -> vertex input |
+  shader | compute | transfer` al final del lote. Sin `Use()` ni `SubmitBarriers` por subida:
+  a diferencia de `shared_memory_host_writes=0`, no rompe ni un pase.
+- Vigilancia como en la ruta host: `MakeRangeValid(..., false, false)` por rango y un solo
+  `EnablePhysicalMemoryAccessCallbacks` del tramo unido al final de la llamada.
+- Las copias pendientes se limpian en `BeginSubmission` (un envio abortado no arrastra las
+  suyas al siguiente).
+
+| | gp4 (host, control) | sc0 (`host_writes=0`) | ud1 (copia diferida) |
+|---|---|---|---|
+| buf-host-puro | 331 ms/s | 0 | 0 |
+| pase | 420 | 760 | 758 |
+| compute | 201 | 189 | 193 |
+| copia | 31 | 35 | 30 |
+| pases/s | 1615 | 2149 | **1440** |
+| ticks/2s (mediana) | 25 | 24 | 25 |
+| fps | 12.5 | 12 | 12.5 |
+
+El mundo se ve correcto (b_ud1.png: coche, farolas y edificios bien; overlay 38 FPS / 26,4 ms),
+sin una sola linea de error en el log y con el reloj al 100 % (998-1003 ms/s). La ruta
+diferida quita los ~2400 cierres de pase de sc0 (pases/s 2149 -> 1440, 111 por cuadro contra
+129 de gp4) y aun asi **el fps es el mismo**.
+
+**Conclusion de la linea de la subida de memoria compartida**: da igual como se suba —memcpy
+del host con barrera por subida (gp4), una barrera por envio (ub1/ub4), o copias GPU diferidas
+a memoria solo-GPU (ud1)—: todas caen en 75-80 ms/cuadro (~12,5 fps) con la GPU al 99 %. El
+coste que la sonda cargaba a la "subida" es atribucion de los sellos de tiempo: lo que manda es
+el trabajo de los pases (~56 ms/cuadro: ~1800 draws y 111-129 pases por cuadro, ~31 us por
+draw). `vulkan_upload_copy_deferred` queda apagada como sonda inerte (funciona; no gana).
