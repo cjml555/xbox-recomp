@@ -2269,3 +2269,44 @@ a memoria solo-GPU (ud1)—: todas caen en 75-80 ms/cuadro (~12,5 fps) con la GP
 coste que la sonda cargaba a la "subida" es atribucion de los sellos de tiempo: lo que manda es
 el trabajo de los pases (~56 ms/cuadro: ~1800 draws y 111-129 pases por cuadro, ~31 us por
 draw). `vulkan_upload_copy_deferred` queda apagada como sonda inerte (funciona; no gana).
+
+## 95. Contadores del render target cache (rtc1): 42 resolves y 42 volcados por cuadro; FSI no existe en Adreno; de donde salen los 130 pases
+
+Instrumentacion nueva: linea `GPU rtc: resolves N | directos ok N fallo N | dump llamadas N
+rectangulos N invocaciones N dispatches N` (contadores `g_rtc_*` en `render_target_cache.cpp`,
+impresos y puestos a cero en `GpuRateTick`) y linea de arranque `Render target path: ... |
+fsi soportado=... (interlock sample=... pixel=... ...)`.
+
+Medido (rtc1 = config de gp4: 640x360, sombras OFF, sonda `gpu_prof_timestamps=1`, 12,5 fps):
+
+- resolves 526/s (**42 por cuadro**), directos ok 526, fallo 0.
+- volcados: 526 llamadas/s, 550 rectangulos/s, 550 invocaciones, 552 dispatches -> **~1
+  rectangulo y 1 dispatch por volcado**.
+- "directo" no es directo: `TryResolveCopyDirectly` hace el preflight y termina llamando a
+  `DumpRenderTargets` (comentario del codigo: "keep using the existing dump path until
+  source-image direct shaders land"). Cada resolve = 1 dispatch de volcado + 1 dispatch de
+  resolve.
+- **fsi soportado = false** (fragment shader interlock sample=0 pixel=0; storesAtomics=1,
+  sampleRateShading=1, standardSampleLocations=1): la ruta nativa EDRAM
+  (`render_target_path_vulkan=fsi`) no existe en el Adreno 710; se queda `host-render-targets`
+  (volcado + resolve) siempre.
+- pases: 1626 abiertos/s = **130 por cuadro**: `barrera` 1095/s (88/cuadro), `render_targets`
+  518/s (41), `fin_envio` 13/s (1). Cierres por origen: tex_b 527, tex_d 475, resolves 528,
+  volcado 552, profundidad 24 /s.
+- compute 202 ms/s = **16,2 ms/cuadro** para 84 dispatches (42 volcado + 42 resolve) ->
+  ~0,19 ms por dispatch.
+
+Lectura:
+
+- Los volcados son 1:1 con los resolves del guest y cubren ~1 rectangulo: no hay volcados "de
+  mas" que borrar; cada resolve necesita el contenido actual del render target en el buffer
+  EDRAM.
+- Quitar el volcado = resolve directo leyendo la imagen del render target (los "source-image
+  direct shaders" que upstream dejo pendientes): harian falta shaders SPIR-V nuevos y aqui los
+  del cache solo estan como cabeceras ya compiladas (`vulkan_spirv/*.h`), sin fuente ni
+  compilador. No es abordable desde este repo.
+- La ruta FSI queda descartada por hardware (sin fragment shader interlock).
+- Pases: 130/cuadro; el bloque gordo son los cierres por barrera (88/cuadro), que son la
+  alternancia pase de dibujo <-> dispatch compute (42 resolves+volcados y ~40 subidas de
+  textura). Para bajar pases hay que atacar esa alternancia (p. ej. subidas de textura que no
+  rompan el pase), no el render target cache.
