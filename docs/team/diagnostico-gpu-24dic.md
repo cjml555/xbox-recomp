@@ -2311,7 +2311,7 @@ Lectura:
   textura). Para bajar pases hay que atacar esa alternancia (p. ej. subidas de textura que no
   rompan el pase), no el render target cache.
 
-## 96. Subidas de textura: 1:1 con resolves del GPU, sin invalidadaciones falsas; diferirlas seria incorrecto
+## 96. Subidas de textura: 1:1 con resolves del GPU, sin invalidaciones falsas; diferirlas seria incorrecto
 
 Datos de rtc1 (config de gp4, 640x360, sombras OFF, sonda, 12,5 fps):
 
