@@ -2115,16 +2115,26 @@ void MenuSystem::RenderVirtualGamepad() {
         dl->AddText(font, size, ImVec2(x - ts.x * 0.5f, y - ts.y * 0.55f), col, s);
     };
 
-    // Rounded Xbox face button with letter, gloss and pressed feedback.
+    // Rounded Xbox face button with "jewel" look: translucent coloured base,
+    // upper gloss highlight, thin metallic rim and white letter.
     auto face_button = [&](VirtualPadLayout::Point c, float r, ImU32 base, ImU32 pressed_col,
                            const char* label, bool pressed) {
-        const float rr = pressed ? r * 0.92f : r;
+        const float rr = pressed ? r * 0.90f : r;
+        // Shadow.
         dl->AddCircleFilled(ImVec2(c.x + 3 * k, c.y + 4 * k), rr + 3 * k, col_shadow, 32);
+        // Jewel base: coloured translucent disc with a slightly darker rim so it
+        // looks like a convex plastic gem.
         dl->AddCircleFilled(ImVec2(c.x, c.y), rr, pressed ? pressed_col : base, 32);
-        dl->AddCircleFilled(ImVec2(c.x, c.y - rr * 0.22f), rr * 0.72f,
-                            IM_COL32(255, 255, 255, pressed ? 40 : 70), 32);
-        dl->AddCircle(ImVec2(c.x, c.y), rr, IM_COL32(0, 0, 0, 130), 32, 2.0f * k);
-        text(label, c.x, c.y, 36.0f * k, col_text);
+        dl->AddCircleFilled(ImVec2(c.x, c.y), rr * 0.78f,
+                            pressed ? IM_COL32(0, 0, 0, 60) : IM_COL32(0, 0, 0, 30), 32);
+        // Upper gloss highlight (the "jewel" reflection).
+        dl->AddCircleFilled(ImVec2(c.x, c.y - rr * 0.28f), rr * 0.62f,
+                            IM_COL32(255, 255, 255, pressed ? 30 : 90), 32);
+        // Metallic rim.
+        dl->AddCircle(ImVec2(c.x, c.y), rr, IM_COL32(150, 155, 165, 220), 32, 2.0f * k);
+        dl->AddCircle(ImVec2(c.x, c.y), rr * 0.92f, IM_COL32(255, 255, 255, 60), 32, 1.0f * k);
+        // White letter.
+        text(label, c.x, c.y, 36.0f * k, IM_COL32(255, 255, 255, 245));
     };
 
     // Small rounded button (bumpers, View, Menu).
@@ -2195,22 +2205,54 @@ void MenuSystem::RenderVirtualGamepad() {
         text(role, c.x, b.y - 16.0f * k, 24.0f * k, fill > 0.01f ? col_text : col_dim);
     };
 
-    // D-pad arm: same centre/radius the hit-test uses.
-    auto dpad_arm = [&](float x, float y, float w, float h, const char* glyph, bool pressed) {
-        ImVec2 a(x - w * 0.5f, y - h * 0.5f), b(x + w * 0.5f, y + h * 0.5f);
-        dl->AddRectFilled(ImVec2(a.x + 2 * k, a.y + 3 * k), ImVec2(b.x + 2 * k, b.y + 3 * k), col_shadow, 10 * k);
-        dl->AddRectFilled(a, b, pressed ? col_green : col_panel, 10 * k);
-        dl->AddRect(a, b, pressed ? col_green : col_ring, 10 * k, 0, 2.0f * k);
-        text(glyph, x, y, 26.0f * k, pressed ? col_text : col_dim);
+    // D-pad dish: Xbox 360-style round plate with four sunken directions.
+    // `pressed_dir` is one of 0..3 (up/down/left/right) or -1 when none.
+    auto dpad_dish = [&](float cx, float cy, float r, int pressed_dir) {
+        // Base plate: metallic silver disc with a raised outer rim.
+        const float plate_r = r * 2.05f;   // same overall span as the old cross
+        dl->AddCircleFilled(ImVec2(cx + 2 * k, cy + 3 * k), plate_r + 2 * k, col_shadow, 10 * k);
+        dl->AddCircleFilled(ImVec2(cx, cy), plate_r, IM_COL32(170, 175, 185, 235), 40);
+        dl->AddCircleFilled(ImVec2(cx, cy), plate_r * 0.82f, IM_COL32(140, 145, 155, 220), 40);
+        dl->AddCircle(ImVec2(cx, cy), plate_r, IM_COL32(110, 115, 125, 255), 40, 2.0f * k);
+        dl->AddCircle(ImVec2(cx, cy), plate_r * 0.90f, IM_COL32(255, 255, 255, 70), 40, 1.0f * k);
+        // Sunken directional arms on the four cardinal points.
+        const float arm_r = plate_r * 0.62f;
+        const struct { float dx, dy; const char* glyph; } dirs[4] = {
+            { 0.0f, -1.0f, "^" },
+            { 0.0f,  1.0f, "v" },
+            { -1.0f, 0.0f, "<" },
+            { 1.0f,  0.0f, ">" },
+        };
+        for (int i = 0; i < 4; ++i) {
+            const bool pressed = (pressed_dir == i);
+            const float ax = cx + dirs[i].dx * (plate_r * 0.55f);
+            const float ay = cy + dirs[i].dy * (plate_r * 0.55f);
+            // Sunken recess.
+            dl->AddCircleFilled(ImVec2(ax + 2 * k, ay + 3 * k), arm_r + 2 * k, col_shadow, 16);
+            dl->AddCircleFilled(ImVec2(ax, ay), arm_r,
+                                pressed ? IM_COL32(0, 179, 68, 235) : IM_COL32(110, 115, 125, 190), 16);
+            dl->AddCircleFilled(ImVec2(ax, ay - arm_r * 0.25f), arm_r * 0.55f,
+                                IM_COL32(255, 255, 255, pressed ? 40 : 60), 16);
+            dl->AddCircle(ImVec2(ax, ay), arm_r,
+                          pressed ? IM_COL32(0, 179, 68, 255) : IM_COL32(80, 85, 95, 220),
+                          16, 1.5f * k);
+            text(dirs[i].glyph, ax, ay, 26.0f * k, pressed ? col_text : IM_COL32(200, 205, 215, 235));
+        }
     };
 
     auto stick = [&](VirtualPadLayout::Point c, float ax, float ay) {
         const ImVec2 cp = P(c);
+        // Outer metallic ring.
         dl->AddCircleFilled(cp, L.stick_r + 10 * k, col_shadow, 48);
-        dl->AddCircleFilled(cp, L.stick_r + 6 * k, col_dark, 48);
-        dl->AddCircle(cp, L.stick_r + 6 * k, col_ring, 48, 2.0f * k);
-        dl->AddCircle(cp, L.stick_r * 0.62f, IM_COL32(70, 75, 90, 170), 40, 1.5f * k);
-        dl->AddCircle(cp, L.stick_r * 0.22f, IM_COL32(95, 100, 115, 200), 32, 1.0f * k);
+        dl->AddCircleFilled(cp, L.stick_r + 6 * k, IM_COL32(150, 155, 165, 230), 48);
+        dl->AddCircle(cp, L.stick_r + 6 * k, IM_COL32(110, 115, 125, 255), 48, 2.0f * k);
+        dl->AddCircle(cp, L.stick_r * 0.92f, IM_COL32(255, 255, 255, 60), 48, 1.0f * k);
+        // Concave top surface: darker disc in the centre simulates a pressed-in
+        // (concave) Xbox 360 thumbstick.
+        dl->AddCircleFilled(cp, L.stick_r * 0.72f, IM_COL32(55, 60, 70, 220), 40);
+        dl->AddCircleFilled(cp, L.stick_r * 0.55f, IM_COL32(35, 40, 48, 200), 40);
+        dl->AddCircle(cp, L.stick_r * 0.72f, IM_COL32(80, 85, 95, 170), 40, 1.5f * k);
+        // Live knob offset.
         ImVec2 knob(c.x + ax * L.stick_r * 0.85f, c.y - ay * L.stick_r * 0.85f);
         dl->AddCircleFilled(ImVec2(knob.x + 2 * k, knob.y + 3 * k), 30 * k, col_shadow, 32);
         dl->AddCircleFilled(knob, 27 * k, IM_COL32(210, 212, 220, 250), 32);
@@ -2270,12 +2312,12 @@ void MenuSystem::RenderVirtualGamepad() {
     stick(L.left_stick, state.left_x, state.left_y);
     stick(L.right_stick, state.right_x, state.right_y);
 
-    // D-pad cross: four large arms, pressed arm lights up green.
-    const float dr = L.dpad_r, dg = L.dpad_r * L.dpad_gap;
-    dpad_arm(L.dpad.x, L.dpad.y - dg, dr * 1.7f, dr * 2.0f, "^", state.dpad_y > 0);
-    dpad_arm(L.dpad.x, L.dpad.y + dg, dr * 1.7f, dr * 2.0f, "v", state.dpad_y < 0);
-    dpad_arm(L.dpad.x - dg, L.dpad.y, dr * 2.0f, dr * 1.7f, "<", state.dpad_x < 0);
-    dpad_arm(L.dpad.x + dg, L.dpad.y, dr * 2.0f, dr * 1.7f, ">", state.dpad_x > 0);
+    // D-pad dish: round plate with four sunken directions.
+    const float dr = L.dpad_r;
+    const int dpad_pressed =
+        (state.dpad_y > 0) ? 0 : (state.dpad_y < 0) ? 1 :
+        (state.dpad_x < 0) ? 2 : (state.dpad_x > 0) ? 3 : -1;
+    dpad_dish(L.dpad.x, L.dpad.y, dr, dpad_pressed);
 
     // Face buttons: A bottom (green), B right (red), X left (blue), Y top (yellow).
     const float fg = L.face_r * L.face_gap;
