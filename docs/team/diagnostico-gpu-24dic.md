@@ -2310,3 +2310,30 @@ Lectura:
   alternancia pase de dibujo <-> dispatch compute (42 resolves+volcados y ~40 subidas de
   textura). Para bajar pases hay que atacar esa alternancia (p. ej. subidas de textura que no
   rompan el pase), no el render target cache.
+
+## 96. Subidas de textura: 1:1 con resolves del GPU, sin invalidadaciones falsas; diferirlas seria incorrecto
+
+Datos de rtc1 (config de gp4, 640x360, sombras OFF, sonda, 12,5 fps):
+
+- `GPU cierres por origen`: tex_b 527/s y tex_d 475/s -> **~38 subidas de textura por cuadro**
+  (la mitad por compute para formatos con tile, la mitad por `vkCmdCopyBufferToImage`).
+- `GPU texturas`: 475 subidas/s de 195 direcciones distintas/s (~2,4 subidas por direccion/s).
+- `GPU watches`: 505 bytes / 1015 paginas por ventana; **texturas obsoletas 505/s por GPU, 0 por
+  CPU** -> subidas (475/s) ≈ invalidaciones (505/s), 1:1, y todas nacen de escrituras de GPU.
+
+Lectura: ya no queda invalidacion falsa (los watches por bytes exactos del doc 82 quitaron las
+de CPU). Cada resolve escribe memoria que una textura ocupa y la textura se vuelve a subir al
+usarse: es el bucle resolve -> memoria -> textura, trabajo de verdad (render a textura).
+
+Por que no se puede aplicar aqui el truco de diferir al inicio del command buffer (doc 94): el
+contenido de la textura lo ha escrito un resolve *anterior en el mismo envio*; subirla al
+principio del command buffer leeria la memoria vieja y se veria la textura de antes (parpadeo
+en todo lo que es render a textura). Solo se podria diferir lo invalidado por CPU (0/s hoy).
+
+La via para quitar estas subidas es muestrear directamente la imagen del render target en vez de
+releerla de memoria como textura (shader nuevo, fuera del repo: shaders ya compilados sin
+fuente) — mismo muro que el resolve directo del doc 95.
+
+Pases (130/cuadro = barrera 88 + render_targets 41 + fin_envio 1): las rafagas compute que
+rompen el pase son los resolves+volcados (~42 rafagas/cuadro) y las subidas de textura (~40
+rafagas/cuadro); ninguna de las dos se puede diferir sin cambiar la semantica.
