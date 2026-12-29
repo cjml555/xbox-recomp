@@ -31,6 +31,15 @@ struct VirtualPadConfig {
     bool racing_pedals = true;
     float pedal_scale = 1.0f;
     float pedal_x = 0.0f, pedal_y = 0.0f;
+
+    // Virtual stick: deadzone and travel. Deadzone is a radial deadzone
+    // (center drift becomes exactly 0); travel is the fraction of stick_r at
+    // which input reaches full scale (1.0). Setting travel < 1.0 makes the
+    // stick reach full input before the finger reaches the outer edge, like a
+    // real analog stick with limited throw. travel = 1.0 means the outer edge
+    // is full scale.
+    float stick_deadzone = 0.08f;
+    float stick_travel   = 1.0f;
 };
 
 enum class RendererType : uint8_t {

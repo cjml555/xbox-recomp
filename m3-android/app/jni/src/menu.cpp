@@ -1861,6 +1861,11 @@ void MenuSystem::RenderPadSettings() {
     ImGui::SliderFloat("Cruceta D-pad", &cfg.pad.dpad_scale, 0.6f, 1.8f, "%.2fx");
 
     ImGui::Separator();
+    ImGui::TextUnformatted("Deadzone y viaje del stick");
+    ImGui::SliderFloat("Deadzone stick", &cfg.pad.stick_deadzone, 0.0f, 0.5f, "%.2f");
+    ImGui::SliderFloat("Viaje stick", &cfg.pad.stick_travel, 0.5f, 1.5f, "%.2fx");
+
+    ImGui::Separator();
     ImGui::TextUnformatted("Pedales de carreras (GAS/BRK analógicos)");
     ImGui::Checkbox("Pedales verticales analógicos", &cfg.pad.racing_pedals);
     ImGui::SliderFloat("Pedales", &cfg.pad.pedal_scale, 0.6f, 1.8f, "%.2fx");
@@ -2242,6 +2247,7 @@ void MenuSystem::RenderVirtualGamepad() {
 
     auto stick = [&](VirtualPadLayout::Point c, float ax, float ay) {
         const ImVec2 cp = P(c);
+        const float travel = std::max(0.1f, cfg.pad.stick_travel);
         // Outer metallic ring.
         dl->AddCircleFilled(cp, L.stick_r + 10 * k, col_shadow, 48);
         dl->AddCircleFilled(cp, L.stick_r + 6 * k, IM_COL32(150, 155, 165, 230), 48);
@@ -2252,8 +2258,10 @@ void MenuSystem::RenderVirtualGamepad() {
         dl->AddCircleFilled(cp, L.stick_r * 0.72f, IM_COL32(55, 60, 70, 220), 40);
         dl->AddCircleFilled(cp, L.stick_r * 0.55f, IM_COL32(35, 40, 48, 200), 40);
         dl->AddCircle(cp, L.stick_r * 0.72f, IM_COL32(80, 85, 95, 170), 40, 1.5f * k);
-        // Live knob offset.
-        ImVec2 knob(c.x + ax * L.stick_r * 0.85f, c.y - ay * L.stick_r * 0.85f);
+        // Live knob offset: ax/ay are already post-deadzone/post-travel in
+        // [-1, 1], so ax * stick_r * travel places the knob exactly at the
+        // edge of the travel zone when input is full scale.
+        ImVec2 knob(c.x + ax * L.stick_r * travel, c.y - ay * L.stick_r * travel);
         dl->AddCircleFilled(ImVec2(knob.x + 2 * k, knob.y + 3 * k), 30 * k, col_shadow, 32);
         dl->AddCircleFilled(knob, 27 * k, IM_COL32(210, 212, 220, 250), 32);
         dl->AddCircleFilled(ImVec2(knob.x - 4 * k, knob.y - 5 * k), 15 * k, IM_COL32(160, 164, 176, 240), 32);

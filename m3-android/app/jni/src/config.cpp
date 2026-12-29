@@ -74,6 +74,8 @@ bool Config::Save(const std::string& path) {
         j["pad_racing_pedals"] = pad.racing_pedals;
         j["pad_pedal_scale"] = pad.pedal_scale;
         j["pad_pedal_x"] = pad.pedal_x; j["pad_pedal_y"] = pad.pedal_y;
+        j["pad_stick_deadzone"] = pad.stick_deadzone;
+        j["pad_stick_travel"] = pad.stick_travel;
         
         // Language
         j["language"] = static_cast<int>(language);
@@ -186,6 +188,8 @@ bool Config::Load(const std::string& path) {
         pad.pedal_scale  = clampf(j.value("pad_pedal_scale", pad.pedal_scale), 0.6f, 1.8f, 1.0f);
         pad.pedal_x      = clampf(j.value("pad_pedal_x", pad.pedal_x), -600.f, 600.f, 0.f);
         pad.pedal_y      = clampf(j.value("pad_pedal_y", pad.pedal_y), -600.f, 600.f, 0.f);
+        pad.stick_deadzone = clampf(j.value("pad_stick_deadzone", pad.stick_deadzone), 0.0f, 0.5f, 0.08f);
+        pad.stick_travel   = clampf(j.value("pad_stick_travel", pad.stick_travel), 0.5f, 1.5f, 1.0f);
         
         language = static_cast<Language>(j.value("language", static_cast<int>(language)));
         

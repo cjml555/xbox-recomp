@@ -1065,6 +1065,7 @@ void GamepadManager::UpdateVirtualState() {
     if (m_edit_mode) return;
 
     const VirtualPadLayout L = GetLayout();
+    const auto& cfg = GetConfig().pad;
 
     // D-pad directions are latched by SetZoneButton (FeedTouch/FlushExpiredReleases)
     // so that a short tap survives the guest's slow input polling; do not reset
@@ -1100,7 +1101,12 @@ void GamepadManager::UpdateVirtualState() {
             float dy = (ty - L.left_stick.y) / L.stick_r;
             dx = std::clamp(dx, -1.f, 1.f);
             dy = std::clamp(dy, -1.f, 1.f);
-            ApplyStickDeadzone(dx, dy, kVirtualStickDeadzone);
+            // Travel: stick_r * travel is full scale. Beyond it, clamp to 1.0.
+            const float travel = std::max(0.1f, cfg.stick_travel);
+            dx /= travel;  dy /= travel;
+            dx = std::clamp(dx, -1.f, 1.f);
+            dy = std::clamp(dy, -1.f, 1.f);
+            ApplyStickDeadzone(dx, dy, cfg.stick_deadzone);
             m_current_state.left_x  = dx;
             m_current_state.left_y  = -dy;
             break;
@@ -1110,7 +1116,12 @@ void GamepadManager::UpdateVirtualState() {
             float dy = (ty - L.right_stick.y) / L.stick_r;
             dx = std::clamp(dx, -1.f, 1.f);
             dy = std::clamp(dy, -1.f, 1.f);
-            ApplyStickDeadzone(dx, dy, kVirtualStickDeadzone);
+            // Travel: stick_r * travel is full scale. Beyond it, clamp to 1.0.
+            const float travel = std::max(0.1f, cfg.stick_travel);
+            dx /= travel;  dy /= travel;
+            dx = std::clamp(dx, -1.f, 1.f);
+            dy = std::clamp(dy, -1.f, 1.f);
+            ApplyStickDeadzone(dx, dy, cfg.stick_deadzone);
             m_current_state.right_x  = dx;
             m_current_state.right_y  = -dy;
             break;
