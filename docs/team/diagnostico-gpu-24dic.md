@@ -2140,3 +2140,63 @@ Conclusion: el coste no es de donde se emite la barrera sino la dependencia en s
 (visibilidad de lo escrito por el host / limpieza de cache del driver). Frentes:
 comparar con el camino de copia (`shared_memory_host_writes=0`), estrechar las
 mascaras src/dst de esa barrera, o agrupar subidas para emitir una sola por lote.
+.
+
+## 92. Una barrera HOST por envio (ub1) solo mueve el coste al pase; 480x270 sube 16 % (ub2); no hay memoria sin cache (ub3)
+
+**Agrupar la barrera HOST en una sola por envio (ub1).** Cvar
+`vulkan_upload_barrier_once` (default false, hot-reload, `shared_memory.cpp`): en la ruta
+`host_writes_`, la primera subida del envio emite UNA barrera HOST de buffer entero
+(`VK_WHOLE_SIZE`) y las siguientes subidas del mismo envio ya no emiten barrera ni
+`SubmitBarriers`; el flag se reinicia en `VulkanSharedMemory::EndSubmission`. Es correcto
+porque el deferred command buffer se graba entero en `EndSubmission`, despues de todos los
+memcpy del envio.
+
+ub1 (mismas condiciones que gp4: sonda `gpu_prof_timestamps=1`, 640x360, sombras OFF,
+`gpu_busy_percentage` 99 % a 676 MHz; medianas de ~13 ventanas de GPU / 21 TickSum):
+
+| | gp4 (control) | ub1 |
+|---|---|---|
+| buf-host-puro | 331 ms/s | 20 |
+| pase | 420 ms/s | 734 |
+| compute | 201 | 199 |
+| ticks/2s (mediana) | 25 | 26 |
+| draws/s | 17.5k | 19.6k |
+| pases/s | 1615 | 1487 |
+
+La suma pase + buf-host no cambia (751 vs 754 ms/s) y el fps tampoco: el tiempo de la
+barrera no es la barrera en si, es el trabajo de cache/lectura que la GPU paga para ver lo
+escrito por el host; con una sola barrera se contabiliza en el cubo pase. Captura sin
+artefactos (b_ub1.png). La cvar queda apagada como sonda inerte.
+
+**Memoria host-visible sin cache (ub3).** Cvar `shared_memory_host_writes_nocache` (default
+false, RequiresRestart) intenta elegir un tipo host-visible+coherente sin `HOST_CACHED`.
+En el Edge 50 Fusion no existe: el tipo elegido es siempre 6 (el log nuevo dice
+`coherente=1, tipo=6, cache=1`) con la cvar a 0 y a 1, y los numeros de ub3 son identicos a
+gp4 (pase 421, host 331, ticks 25). Cvar apagada; la linea `tipo=N, cache=N` se queda en el
+log de "subida sin copia activa".
+
+**Resolucion 480x270 (ub2).** Solo cambio de config (`resolution_width/height`), build de
+gp4, sonda puesta:
+
+| | gp4 640x360 | ub2 480x270 |
+|---|---|---|
+| ticks/2s (mediana) | 25 | 29 |
+| fps (= ticks/2) | 12.5 | 14.5 |
+| overlay de la app | 25 FPS / 40,0 ms | 33 FPS / 30,1 ms |
+| pase | 420 ms/s | 314 |
+| buf-host-puro | 331 | 449 |
+| pases/s | 1615 | 1628 |
+| reloj del mundo | 100 % | 100 % |
+
++16 % de fps con la misma escena, sin artefactos: el frame escala con los pixeles (por
+cuadro, con 80 ms -> 69 ms: pase 33,6 -> 21,7 ms; compute 16,1 -> 13,0; buf-host 26,5 -> 31,0
+porque hay mas cuadros que suben lo mismo). La GPU sigue al 99 %; bajar resolucion es palanca
+real pero pequena (640x360 -> 480x270 compra ~2 fps).
+
+Lectura para el siguiente ataque (GPU al 99 % en todo): el coste por cuadro es la suma de
+pase (draws + cierres de pase), lo que cuesta hacer visible lo escrito por el host (~25-31 ms
+de GPU por cuadro) y el compute de EDRAM (~13-16 ms). Nada de eso se arregla en la
+presentacion ni en el numero de barreras; lo que queda es **bajar el numero de pases por
+cuadro** (~146: tex_b ~60, tex_d ~50, resolves ~42, volcado ~44) o el volumen de lo que se
+sube (934-1022 subidas/s).
