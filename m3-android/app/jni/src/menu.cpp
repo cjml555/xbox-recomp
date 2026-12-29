@@ -1866,6 +1866,14 @@ void MenuSystem::RenderPadSettings() {
     ImGui::SliderFloat("Viaje stick", &cfg.pad.stick_travel, 0.5f, 1.5f, "%.2fx");
 
     ImGui::Separator();
+    ImGui::TextUnformatted("Auto-hide del mando virtual");
+    ImGui::Checkbox("Auto-hide (ocultar sin tocar)", &cfg.virtual_gamepad_auto_hide_enabled);
+    float auto_hide_s = cfg.virtual_gamepad_auto_hide_ms / 1000.0f;
+    if (ImGui::SliderFloat("Auto-hide (segundos)", &auto_hide_s, 0.0f, 30.0f, "%.1f s"))
+        cfg.virtual_gamepad_auto_hide_ms = (int64_t)(auto_hide_s * 1000.0f);
+    ImGui::Checkbox("Ocultar con mando físico", &cfg.virtual_gamepad_hide_with_physical);
+
+    ImGui::Separator();
     ImGui::TextUnformatted("Pedales de carreras (GAS/BRK analógicos)");
     ImGui::Checkbox("Pedales verticales analógicos", &cfg.pad.racing_pedals);
     ImGui::SliderFloat("Pedales", &cfg.pad.pedal_scale, 0.6f, 1.8f, "%.2fx");

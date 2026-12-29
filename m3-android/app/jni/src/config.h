@@ -155,6 +155,11 @@ struct Config {
     float gamepad_sensitivity = 1.0f;
     bool vibration_enabled = true;
     bool virtual_gamepad_enabled = true;
+    // Oculta el mando virtual automáticamente tras este tiempo (ms) sin
+    // interacción táctil. 0 = desactivado. Default: 6500 (6,5 s).
+    int64_t virtual_gamepad_auto_hide_ms = 6500;
+    // Oculta el mando virtual cuando se conecta un mando físico. Default: true.
+    bool virtual_gamepad_hide_with_physical = true;
     bool debug_input_log = false;  // opt-in verbose touch/pad/guest-poll traces
     // Disposición de botones para joysticks sin perfil SDL (0=auto, 1=Xbox,
     // 2=PlayStation, 3=genérico). Permite corregir A/B intercambiados sin

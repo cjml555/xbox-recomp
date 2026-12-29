@@ -260,6 +260,11 @@ private:
     // Modo edición de reubicación (drag & drop de controles del pad).
     bool m_edit_mode = false;
 
+    // Auto-hide del mando virtual: se oculta tras X ms sin interacción táctil.
+    int64_t m_last_touch_ms = 0;        // 0 = nunca hubo interacción táctil
+    int64_t m_auto_hide_ms = 6500;      // leído del config en cada Update()
+    bool m_auto_hide_enabled = true;
+
     void UpdatePhysicalState(SDL_Gamepad* gamepad, GamepadState& state);
     void UpdateVirtualState();
     void FlushExpiredReleases();
@@ -269,6 +274,9 @@ private:
     // the matching VK_PAD key-up), without touching the analog sticks. Caller
     // holds m_mutex.
     void ReleaseAllButtonsLocked(bool emit_keyup);
+    // Sets the "wanted visible" flag; caller holds m_mutex. Also clears latched
+    // touches/buttons when hiding so nothing stays stuck.
+    void SetVirtualGamepadVisibleLocked(bool visible);
     void QueueReleaseLocked(VirtualZone z);
     // Arms a latch for a fresh press on a button zone (cancels any pending
     // auto-release of the same zone). Caller holds m_mutex.

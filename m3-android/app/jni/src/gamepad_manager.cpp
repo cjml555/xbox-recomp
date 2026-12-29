@@ -228,13 +228,16 @@ bool GamepadManager::IsVirtualGamepadVisible() const {
 
 void GamepadManager::SetVirtualGamepadVisible(bool visible) {
     std::lock_guard<std::mutex> lk(m_mutex);
+    SetVirtualGamepadVisibleLocked(visible);
+}
+
+void GamepadManager::SetVirtualGamepadVisibleLocked(bool visible) {
     if (m_virtual_gamepad_visible.load() && !visible) {
         // The pad just left the screen. A finger may still be holding one of its
         // buttons, and nothing releases it from now on: FeedTouch refuses the
         // touches and Update() skips UpdateVirtualState(), so the latch armed at
-        // press time (which only FeedTouch or FlushExpiredReleases can clear)
-        // stayed down for ever. The guest then saw A still pressed the next time
-        // the pad appeared, with no way for the user to unstick it.
+        // press time stayed down for ever. Clear everything so the guest does not
+        // see a stuck button next time the pad appears.
         for (auto& t : m_touches) {
             t = VirtualTouch{};   // forget the pointers; the key-ups are queued below
         }
@@ -376,6 +379,29 @@ void GamepadManager::Update() {
     FlushExpiredReleases();
     static int ucount = 0;
     ++ucount;
+
+    // Auto-hide del mando virtual: oculta tras X ms sin interacción táctil.
+    const bool auto_hide_enabled = GetConfig().virtual_gamepad_auto_hide_enabled &&
+                                   GetConfig().virtual_gamepad_auto_hide_ms > 0;
+    const int64_t auto_hide_ms = GetConfig().virtual_gamepad_auto_hide_ms;
+    m_auto_hide_ms = auto_hide_ms;
+    const bool hide_with_physical = GetConfig().virtual_gamepad_hide_with_physical;
+    const int64_t now = NowMs();
+
+    // Auto-hide: ocultar si ha pasado el umbral sin tocar y el pad está visible.
+    if (auto_hide_enabled && m_last_touch_ms > 0 && m_virtual_gamepad_visible.load() &&
+        (now - m_last_touch_ms) >= auto_hide_ms) {
+        SetVirtualGamepadVisibleLocked(false);
+        LOGI("Virtual gamepad auto-hidden after %lld ms without touch",
+             (long long)auto_hide_ms);
+    }
+
+    // Ocultar el virtual cuando hay un mando físico conectado (si el config lo
+    // permite). IsVirtualGamepadVisible() ya retorna false en este caso, pero
+    // bajamos el flag "wanted" para que no reaparezca al desconectar el físico.
+    if (have_physical && hide_with_physical && m_virtual_gamepad_visible.load()) {
+        SetVirtualGamepadVisibleLocked(false);
+    }
 
     if (have_physical) {
         if (!m_physical_active) {
@@ -705,6 +731,7 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
         }
         return;
     }
+    m_last_touch_ms = NowMs();
     if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible.load() ||
         m_current_state.type == GamepadType::Physical) {
         // Pad disabled or a physical controller owns the state: never feed
@@ -782,6 +809,7 @@ void GamepadManager::MoveTouch(int pointer_id, float x, float y) {
         }
         return;
     }
+    m_last_touch_ms = NowMs();
     if (!GetConfig().virtual_gamepad_enabled || !m_virtual_gamepad_visible.load() ||
         m_current_state.type == GamepadType::Physical) return;
     // ACTION_MOVE is not a lift. Only refresh the pointer position: the
