@@ -27,12 +27,16 @@ constexpr float kTriggerDeadzone = 0.05f;
 
 // Radial deadzone with linear rescaling: small stick drift becomes exactly 0
 // while full deflection still reaches 1.0.
+// Uses squared-length comparison to avoid std::hypot (sqrt) when the stick is
+// inside the deadzone — the common case when the finger is at rest.
 void ApplyStickDeadzone(float& x, float& y, float dz) {
-    const float mag = std::hypot(x, y);
-    if (mag <= dz) {
+    const float mag2 = x * x + y * y;
+    const float dz2 = dz * dz;
+    if (mag2 <= dz2) {
         x = 0.0f;
         y = 0.0f;
     } else {
+        const float mag = std::sqrt(mag2);
         const float scale = (mag - dz) / (mag * (1.0f - dz));
         x *= scale;
         y *= scale;
@@ -773,6 +777,7 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
         t.x = x;
         t.y = y;
         t.down = true;
+        t.last_hit_x = -1.f;  t.last_hit_y = -1.f;  // force hit-test on first frame
         VirtualZone z = HitTestInternal(x, y);
         t.zone = z;
         // Fresh press: cancel any pending auto-release of the same button and
@@ -792,6 +797,7 @@ void GamepadManager::FeedTouch(int pointer_id, bool down, float x, float y) {
         t.x = 0.f; t.y = 0.f;
         t.down = false;
         t.zone = VirtualZone::None;
+        t.last_hit_x = -1.f;  t.last_hit_y = -1.f;  // force hit-test on next press
     }
 }
 
@@ -1103,7 +1109,15 @@ void GamepadManager::UpdateVirtualState() {
         if (t.pointer_id < 0 || !t.down) continue;
         float tx = t.x, ty = t.y;
 
-        VirtualZone z = HitTestInternal(tx, ty);
+        VirtualZone z;
+        if (tx == t.last_hit_x && ty == t.last_hit_y) {
+            // Toque quieto desde el último frame: reusar la zona sin hacer hit-test.
+            z = t.zone;
+        } else {
+            z = HitTestInternal(tx, ty);
+            t.last_hit_x = tx;
+            t.last_hit_y = ty;
+        }
         // A latched button is only released by the lift, so when this pointer
         // slides onto or off a button the bookkeeping has to follow: otherwise a
         // button that was pressed and then dragged away (or one reached by

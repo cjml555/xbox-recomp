@@ -5,7 +5,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
-#include <map>
+#include <unordered_map>
 #include <optional>
 #include <string>
 #include <atomic>
@@ -134,8 +134,8 @@ private:
     bool m_pad_edit_mode = false;
     // Última posición conocida de cada toque en modo edición (indexado por
     // pointer_id de Android, no asume ser 0..7) para detectar el arrastre.
-    std::map<int, ImVec2> m_edit_touch_pos;
-    std::map<int, bool> m_edit_touch_active;
+    std::unordered_map<int, ImVec2> m_edit_touch_pos;
+    std::unordered_map<int, bool> m_edit_touch_active;
     bool m_swipe_tracking = false;
     float m_swipe_start_x = 0.0f, m_swipe_start_y = 0.0f, m_swipe_max_x = 0.0f;
     Uint32 m_swipe_start_ms = 0;

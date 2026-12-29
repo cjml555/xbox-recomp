@@ -120,6 +120,8 @@ struct VirtualTouch {
     float y = 0.0f;
     bool down = false;
     VirtualZone zone = VirtualZone::None;  // zone the pointer currently maps to
+    float last_hit_x = 0.0f;  // last x tested by HitTestInternal
+    float last_hit_y = 0.0f;  // last y tested by HitTestInternal
 };
 
 class GamepadManager {
