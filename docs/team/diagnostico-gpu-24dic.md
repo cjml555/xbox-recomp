@@ -2200,3 +2200,32 @@ de GPU por cuadro) y el compute de EDRAM (~13-16 ms). Nada de eso se arregla en 
 presentacion ni en el numero de barreras; lo que queda es **bajar el numero de pases por
 cuadro** (~146: tex_b ~60, tex_d ~50, resolves ~42, volcado ~44) o el volumen de lo que se
 sube (934-1022 subidas/s).
+
+## 93. La barrera HOST al principio del command buffer (ub4): mismo cuadro; el coste es la visibilidad, no la barrera
+
+Cvar `vulkan_upload_barrier_start` (default false, hot-reload): una sola barrera HOST por
+envio, pero emitida al **principio del command buffer** del envio (antes de cualquier pase)
+por `DeferredCommandBuffer::Execute` -> `VulkanCommandProcessor::EmitDeferredHostUploadBarrier`
+-> `VulkanSharedMemory::EmitHostUploadBarrier` (VkBufferMemoryBarrier de buffer entero,
+HOST -> shader|transfer). En ub1 la barrera unica se emitia a mitad de un pase (dentro de
+`UploadRanges`); esta variante prueba si el coste venia de partir el pase.
+
+| | gp4 (control) | ub1 (1, a mitad de pase) | ub4 (1, al principio del cb) |
+|---|---|---|---|
+| buf-host-puro | 331 ms/s | 20 | 0 |
+| pase | 420 ms/s | 734 | 755 |
+| compute | 201 | 199 | 199 |
+| ticks/2s (mediana) | 25 | 26 | 26 |
+| draws/s | 17.5k | 19.6k | 19.7k |
+| pases/s | 1615 | 1487 | 1487 |
+
+ub4 da exactamente lo mismo que ub1 (y que el control 1-2 % arriba): el coste de la
+visibilidad de lo escrito por el host (~0,4 ms de GPU por subida, ~26 ms/cuadro con ~63
+subidas) **no es el numero de barreras (ub1), ni su posicion (ub4), ni el tipo de memoria
+(ub3, no hay sin `HOST_CACHED` en este SoC)**: es el trabajo de GPU de invalidar/releer
+caches que provoca la memoria compartida escrita por el host. Captura sin artefactos
+(overlay 31 FPS / 32,0 ms). Las tres cvars quedan apagadas como sondas inertes.
+
+Frente que queda (doc 92): bajar el numero de subidas por cuadro (~63 de memoria compartida
++ ~36 de textura: 934-1022 y 473/s a 13 fps) y los cierres de pase/EDRAM (resolves ~38 y
+volcados ~40 por cuadro, ~16 ms/cuadro de compute).
