@@ -60,6 +60,7 @@ bool Config::Save(const std::string& path) {
         j["gamepad_sensitivity"] = gamepad_sensitivity;
         j["vibration_enabled"] = vibration_enabled;
         j["virtual_gamepad_enabled"] = virtual_gamepad_enabled;
+        j["virtual_gamepad_auto_hide_enabled"] = virtual_gamepad_auto_hide_enabled;
         j["virtual_gamepad_auto_hide_ms"] = virtual_gamepad_auto_hide_ms;
         j["virtual_gamepad_hide_with_physical"] = virtual_gamepad_hide_with_physical;
         j["debug_input_log"] = debug_input_log;
@@ -168,6 +169,7 @@ bool Config::Load(const std::string& path) {
         gamepad_sensitivity = j.value("gamepad_sensitivity", gamepad_sensitivity);
         vibration_enabled = j.value("vibration_enabled", vibration_enabled);
         virtual_gamepad_enabled = j.value("virtual_gamepad_enabled", virtual_gamepad_enabled);
+        virtual_gamepad_auto_hide_enabled = j.value("virtual_gamepad_auto_hide_enabled", virtual_gamepad_auto_hide_enabled);
         virtual_gamepad_auto_hide_ms = std::max<int64_t>(0, j.value("virtual_gamepad_auto_hide_ms", virtual_gamepad_auto_hide_ms));
         virtual_gamepad_hide_with_physical = j.value("virtual_gamepad_hide_with_physical", virtual_gamepad_hide_with_physical);
         debug_input_log = j.value("debug_input_log", debug_input_log);

@@ -155,6 +155,8 @@ struct Config {
     float gamepad_sensitivity = 1.0f;
     bool vibration_enabled = true;
     bool virtual_gamepad_enabled = true;
+    // Interruptor del auto-ocultado del mando virtual (por defecto activo).
+    bool virtual_gamepad_auto_hide_enabled = true;
     // Oculta el mando virtual automáticamente tras este tiempo (ms) sin
     // interacción táctil. 0 = desactivado. Default: 6500 (6,5 s).
     int64_t virtual_gamepad_auto_hide_ms = 6500;

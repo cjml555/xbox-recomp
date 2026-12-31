@@ -105,3 +105,7 @@ larecomp-ref/
 ~/.secrets/
 .secrets/
 **/.secrets/
+
+# Firma release (keystore local, nunca en git)
+m3-android/key.properties
+*.jks

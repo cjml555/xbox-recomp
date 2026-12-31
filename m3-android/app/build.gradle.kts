@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -38,11 +41,28 @@ android {
         }
     }
 
+    // Firma release: keystore + contraseñas en m3-android/key.properties (fuera de git).
+    val keyProperties = Properties()
+    val keyPropertiesFile = rootProject.file("key.properties")
+    if (keyPropertiesFile.exists()) {
+        keyProperties.load(FileInputStream(keyPropertiesFile))
+    }
+    signingConfigs {
+        create("release") {
+            storeFile = file(keyProperties.getProperty("storeFile", "/home/jhon/keystores/mcla-release.jks"))
+            storePassword = keyProperties.getProperty("storePassword", "")
+            keyAlias = keyProperties.getProperty("keyAlias", "mcla")
+            keyPassword = keyProperties.getProperty("keyPassword", "")
+        }
+    }
+
     buildTypes {
         release {
+            // Firma release: keystore local + m3-android/key.properties (fuera de git).
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false
