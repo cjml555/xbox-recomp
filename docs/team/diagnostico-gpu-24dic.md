@@ -2337,3 +2337,17 @@ fuente) — mismo muro que el resolve directo del doc 95.
 Pases (130/cuadro = barrera 88 + render_targets 41 + fin_envio 1): las rafagas compute que
 rompen el pase son los resolves+volcados (~42 rafagas/cuadro) y las subidas de textura (~40
 rafagas/cuadro); ninguna de las dos se puede diferir sin cambiar la semantica.
+
+## 97. Perfil de ajustes medido en banco (31 dic, cur vs perf)
+
+- **cur** (config limpia del movil: 640x360, sombras OFF, densidad 100, trafico 100,
+  distancia 1,0, calidad ALTO sin MSAA): 26 ticks/2 s = **13,0 fps**, 19,8k draws/s,
+  1496 pases/s (~115/cuadro), reloj 100 %, GPU 99 %.
+- **perf** (480x270, calidad BAJO: sin MSAA/motion blur/imposter shadows, densidad 50,
+  trafico LOD 50, distancia 0,75, sombras OFF): 31 ticks/2 s = **15,5 fps (+19 %)**,
+  21,2k draws/s, 1924 pases/s, reloj 100 %, GPU 99 %.
+
+Lectura: bajar todos los ajustes suma poco (+2,5 fps): con la GPU al 99 % casi todo es
+trabajo fijo por cuadro (pases/draws y EDRAM). La resolucion sola ya daba +16 % (doc 92,
+480x270 = 14,5 fps); el resto de ajustes apenas anade. Perfil recomendado: sombras OFF a
+640x360 (13,0) si se quiere imagen; 480x270 (14,5) para algo mas; todo el perfil bajo (15,5).
