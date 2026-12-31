@@ -2351,3 +2351,24 @@ Lectura: bajar todos los ajustes suma poco (+2,5 fps): con la GPU al 99 % casi t
 trabajo fijo por cuadro (pases/draws y EDRAM). La resolucion sola ya daba +16 % (doc 92,
 480x270 = 14,5 fps); el resto de ajustes apenas anade. Perfil recomendado: sombras OFF a
 640x360 (13,0) si se quiere imagen; 480x270 (14,5) para algo mas; todo el perfil bajo (15,5).
+
+## 98. Release firmado y smoke test (31 dic, rel1)
+
+- **Firma**: no habia signingConfig. Keystore local `/home/jhon/keystores/mcla-release.jks`
+  (RSA 2048, alias `mcla`, 10000 dias), contrasena en `m3-android/key.properties` (chmod 600,
+  en `.gitignore` junto con `*.jks`), y `signingConfigs.create("release")` en
+  `m3-android/app/build.gradle.kts` leyendo ese archivo. Certificado:
+  `CN=Jonathan Martinez, OU=MCLA, O=xbox-recomp, L=Mexico, C=MX`.
+  APK: `m3-android/app/build/outputs/apk/release/app-release.apk` (37,4 MB), `apksigner verify`
+  OK, sin flag DEBUGGABLE.
+- **Build release roto**: `virtual_gamepad_auto_hide_enabled` se usaba en gamepad_manager.cpp y
+  menu.cpp pero no existia en `Config`; se anadio a `config.h` y a `config.cpp` (serializar y
+  leer). Commit `4baf064`.
+- **Instalacion**: la firma nueva no instala encima de la debug (UPDATE_INCOMPATIBLE). Respaldo
+  de `/data/user/0/com.mcla.recomp/files` en `~/mcla-data-backup/files.tar` (5,7 GB), uninstall,
+  install release, restaurar con `tar` + `chown 10375:10375` + `restorecon -R`.
+- **Smoke test** (rel1, config base 640x360 sombras OFF): mundo listo en 40 s de polleo, 20
+  ventanas TickSum, 40 GPU rate, **0 crashes/CrashTrace**, reloj 100 % (952-1003 ms/s), 24
+  ticks/2 s = **12,0 fps** (el debug daba 26 = 13,0 en la misma config: posible varianza de
+  escena), draws 21,9k/s, pases 1594/s, resolves 522/s. Captura b_rel1.png: coche, ciudad, HUD
+  y gamepad virtual correctos; overlay 31 FPS.
